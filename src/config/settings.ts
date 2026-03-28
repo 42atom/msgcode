@@ -118,14 +118,18 @@ function normalizeSettings(parsed: Partial<Settings> | null | undefined): Settin
     };
 }
 
+export async function readSettingsStrict(): Promise<Settings> {
+    const content = await fs.readFile(getSettingsPath(), "utf-8");
+    const parsed = JSON.parse(content) as Partial<Settings>;
+    return normalizeSettings(parsed);
+}
+
 /**
  * 读取设置（文件不存在时返回默认值）
  */
 export async function readSettings(): Promise<Settings> {
     try {
-        const content = await fs.readFile(getSettingsPath(), "utf-8");
-        const parsed = JSON.parse(content) as Partial<Settings>;
-        return normalizeSettings(parsed);
+        return await readSettingsStrict();
     } catch {
         // 文件不存在或解析失败，返回默认值
         return DEFAULT_SETTINGS;

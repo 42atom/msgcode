@@ -51,6 +51,26 @@ describe("P7-TK0412: settings truth access baseline", () => {
     expect(warnings.some((warning) => warning.code === "SETTINGS_GLOBAL_ENV_MISSING")).toBe(true);
   });
 
+  it("settings.json 损坏时应大声告密并降级为 fallback", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const configDir = path.join(root, "config");
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(path.join(configDir, "settings.json"), "{\n  \"appearance\": {\n", "utf8");
+
+    process.env.MSGCODE_CONFIG_DIR = configDir;
+    process.chdir(root);
+
+    const { data, warnings } = await readSettingsGlobalSurface();
+
+    expect(data.settings.exists).toBe(true);
+    expect(data.settings.source).toBe("fallback");
+    expect(data.settings.data.appearance.theme).toBe("system");
+    expect(
+      warnings.some((warning) => warning.code === "SETTINGS_GLOBAL_SETTINGS_READ_FAILED"),
+    ).toBe(true);
+  });
+
   it("appliance settings-global 应通过同一读面返回 settings 与 providers 真相", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);

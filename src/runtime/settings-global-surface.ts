@@ -10,6 +10,7 @@ import {
 import {
   getSettingsPath,
   readSettings,
+  readSettingsStrict,
   type Settings,
 } from "../config/settings.js";
 import { getEnvConfigPathInfo } from "../config.js";
@@ -31,6 +32,8 @@ export interface SettingsGlobalSurfaceData {
   settings: SettingsGlobalSurfaceFile<Settings>;
   providers: SettingsGlobalSurfaceFile<ProviderRegistry>;
 }
+
+export type SettingsSurfaceSource = "settings.json" | "providers.json" | "default" | "fallback";
 
 //////// Global settings/provider read model
 
@@ -54,7 +57,29 @@ export async function readSettingsGlobalSurface(): Promise<{
   //// read settings.json truth
   const settingsPath = getSettingsPath();
   const settingsExists = existsSync(settingsPath);
-  const settings = await readSettings();
+  let settings: Settings;
+  let settingsSource: SettingsSurfaceSource;
+  if (!settingsExists) {
+    settings = await readSettings();
+    settingsSource = "default";
+  } else {
+    try {
+      settings = await readSettingsStrict();
+      settingsSource = "settings.json";
+    } catch (error) {
+      settings = await readSettings();
+      settingsSource = "fallback";
+      warnings.push({
+        code: "SETTINGS_GLOBAL_SETTINGS_READ_FAILED",
+        message: "settings.json 读取失败，已回落默认设置",
+        hint: "检查 settings.json 是否是合法 JSON，避免下次保存时覆盖坏文件",
+        details: {
+          settingsPath,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
 
   //// read providers.json truth with loud fallback evidence
   const providerRegistryPath = getProviderRegistryPath();
@@ -86,7 +111,7 @@ export async function readSettingsGlobalSurface(): Promise<{
       settings: {
         path: settingsPath,
         exists: settingsExists,
-        source: settingsExists ? "settings.json" : "default",
+        source: settingsSource,
         data: settings,
       },
       providers: {
