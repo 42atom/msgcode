@@ -14,7 +14,7 @@
  * - 保留：runner.default（只读兼容映射）
  *
  * P5.7-R3e: 双模型路由
- * - 新增：model.executor、model.responder
+ * - 保留：model.executor、model.responder（只读兼容映射）
  */
 
 import { readFile, mkdir } from "node:fs/promises";
@@ -31,7 +31,7 @@ type StoredAgentProvider = AgentProvider | LegacyAgentProviderAlias;
 /**
  * Workspace 配置（存储在 .msgcode/config.json）
  * P5.6.14-R1: 配置域拆分 - 新增 runtime.kind/provider.local/provider.api/tmux.client
- * P5.7-R3e: 双模型路由 - 新增 model.executor/model.responder
+ * P5.7-R3e: 双模型路由 - legacy model.executor/model.responder 只读兼容
  * P5.7-R24: backend lanes - 新增 model.local.* / model.api.*
  */
 export interface WorkspaceConfig {
@@ -246,18 +246,19 @@ export type TmuxClient = "codex" | "claude-code";
 
 /**
  * Workspace 配置的默认值
- * P5.6.8-R4g: 导出供测试使用
- * P5.6.14-R1: 新增 runtime.kind 默认值为 agent
- * P5.6.14-R1b: 使用 AgentProvider/TmuxClient 类型
- * P5.7-R3e: 保留 legacy model.executor/model.responder 供兼容读
+ * - 只放当前主真相默认值
+ * - legacy 字段继续兼容读，但不再由默认值替它们站台
  */
-export const DEFAULT_WORKSPACE_CONFIG: Required<WorkspaceConfig> = {
+type WorkspaceConfigDefaults = Omit<
+  Required<WorkspaceConfig>,
+  "model.executor" | "model.responder" | "agent.provider" | "runner.default"
+>;
+
+export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfigDefaults = {
   "profile.name": "",
   "memory.inject.enabled": true, // 测试期默认开启记忆注入
   "memory.inject.topK": 5,
   "memory.inject.maxChars": 2000,
-  "model.executor": "", // legacy 兼容读：空=未显式覆盖
-  "model.responder": "", // legacy 兼容读：空=未显式覆盖
   "model.local.text": "",
   "model.local.vision": "",
   "model.local.tts": "",
@@ -274,10 +275,8 @@ export const DEFAULT_WORKSPACE_CONFIG: Required<WorkspaceConfig> = {
   "runtime.current_transport": "feishu",
   "runtime.current_chat_id": "",
   "runtime.current_chat_guid": "",
-  "agent.provider": "agent-backend", // 兼容默认值：新写面不再落这个字段
   "agent.conflict_mode": "full",
   "tmux.client": "codex", // P5.6.14-R1: 默认 codex client
-  "runner.default": "agent-backend", // P5.7-R9-T6: 兼容字段，默认 agent-backend
   "tooling.mode": "autonomous", // P5.5: 测试期统一 autonomous（LLM 自主决策 tool_calls）
   "tooling.allow": ["tts", "asr", "vision", "bash", "browser", "read_file", "write_file", "edit_file", "help_docs", "feishu_list_members", "feishu_list_recent_messages", "feishu_reply_message", "feishu_react_message", "feishu_send_file", ...GHOST_TOOL_NAMES], // 默认对当前已实现正式工具全开；legacy desktop 仍不恢复，未实现 mem 仍不默认暴露
   "tooling.require_confirm": [], // 默认不要求确认
@@ -757,8 +756,8 @@ export async function getDefaultRunner(
     return "agent-backend";
   }
 
-  //// Fallback: 读旧字段
-  return workspaceConfig["runner.default"] ?? DEFAULT_WORKSPACE_CONFIG["runner.default"];
+  //// Fallback: 读旧字段；两边都没有时回到最薄中性默认
+  return workspaceConfig["runner.default"] ?? "agent-backend";
 }
 
 /**
