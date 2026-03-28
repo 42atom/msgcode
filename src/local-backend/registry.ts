@@ -7,7 +7,7 @@
  * - 本轮只支持手动切换，不做自动切换或恢复编排
  */
 
-import { config } from "../config.js";
+import { readLmstudioEnvConfig } from "../config/lmstudio-env.js";
 
 /**
  * 本地后端 ID
@@ -31,9 +31,7 @@ export interface LocalBackendRuntime {
     modelsStatusPath?: string;
 }
 
-const DEFAULT_LOCAL_BACKEND_TIMEOUT_MS = typeof config.lmstudioTimeoutMs === "number" && !Number.isNaN(config.lmstudioTimeoutMs)
-    ? config.lmstudioTimeoutMs
-    : 120_000;
+const DEFAULT_LOCAL_BACKEND_TIMEOUT_MS = 120_000;
 
 function parseTimeoutMs(raw: string | undefined, fallback: number): number {
     if (!raw) return fallback;
@@ -94,6 +92,7 @@ export function resolveConfiguredLocalBackendId(raw?: string): LocalAgentBackend
  */
 export function resolveLocalBackendRuntime(raw?: string): LocalBackendRuntime {
     const id = resolveConfiguredLocalBackendId(raw);
+    const lmstudioEnv = readLmstudioEnvConfig();
 
     if (id === "omlx") {
         return {
@@ -113,12 +112,12 @@ export function resolveLocalBackendRuntime(raw?: string): LocalBackendRuntime {
 
     return {
         id: "lmstudio",
-        baseUrl: normalizeBaseUrl(process.env.LMSTUDIO_BASE_URL || process.env.AGENT_BASE_URL || config.lmstudioBaseUrl || "http://127.0.0.1:1234"),
-        apiKey: (process.env.LMSTUDIO_API_KEY || process.env.AGENT_API_KEY || config.lmstudioApiKey || "").trim() || undefined,
-        model: (process.env.LMSTUDIO_MODEL || process.env.AGENT_MODEL || config.lmstudioModel || "").trim() || undefined,
-        visionModel: (process.env.LMSTUDIO_VISION_MODEL || "").trim() || undefined,
-        embeddingModel: (process.env.LMSTUDIO_EMBEDDING_MODEL || "").trim() || undefined,
-        timeoutMs: parseTimeoutMs(process.env.LMSTUDIO_TIMEOUT_MS || process.env.AGENT_TIMEOUT_MS, DEFAULT_LOCAL_BACKEND_TIMEOUT_MS),
+        baseUrl: normalizeBaseUrl(lmstudioEnv.baseUrl || process.env.AGENT_BASE_URL || "http://127.0.0.1:1234"),
+        apiKey: (lmstudioEnv.apiKey || process.env.AGENT_API_KEY || "").trim() || undefined,
+        model: (lmstudioEnv.model || process.env.AGENT_MODEL || "").trim() || undefined,
+        visionModel: lmstudioEnv.visionModel,
+        embeddingModel: lmstudioEnv.embeddingModel,
+        timeoutMs: parseTimeoutMs(process.env.AGENT_TIMEOUT_MS, lmstudioEnv.timeoutMs ?? DEFAULT_LOCAL_BACKEND_TIMEOUT_MS),
         nativeApiEnabled: true,
         supportsModelLifecycle: true,
         modelsListPath: "/api/v1/models",

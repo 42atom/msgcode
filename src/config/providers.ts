@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { config } from "../config.js";
+import { readLmstudioEnvConfig } from "./lmstudio-env.js";
 import { resolveConfiguredLocalBackendId } from "../local-backend/registry.js";
 import { atomicWriteFile } from "../runtime/fs-atomic.js";
 
@@ -56,6 +56,7 @@ export function getProviderRegistryPath(): string {
 
 function createDefaultProviderRegistry(): ProviderRegistry {
   const localBackendId = resolveConfiguredLocalBackendId();
+  const lmstudioEnv = readLmstudioEnvConfig();
 
   return {
     version: PROVIDER_REGISTRY_VERSION,
@@ -67,7 +68,7 @@ function createDefaultProviderRegistry(): ProviderRegistry {
         kind: "local",
         driver: "openai-compatible",
         enabled: localBackendId === "lmstudio",
-        baseUrl: process.env.LMSTUDIO_BASE_URL || config.lmstudioBaseUrl || "http://127.0.0.1:1234",
+        baseUrl: lmstudioEnv.baseUrl || "http://127.0.0.1:1234",
         apiKeyRef: "env:LMSTUDIO_API_KEY",
         models: {},
       },

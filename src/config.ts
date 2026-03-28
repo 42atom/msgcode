@@ -16,6 +16,7 @@ import os from "node:os";
 import { logger } from "./logger/index.js";
 import { readFeishuEnvConfig } from "./config/feishu-env.js";
 import { readGroupRoutesFromEnv, type GroupConfig } from "./config/group-routes-env.js";
+import { readLmstudioEnvConfig } from "./config/lmstudio-env.js";
 import { readOwnerEnvConfig } from "./config/owner-env.js";
 import { isIdentifierWhitelisted, readWhitelistEnv, type WhitelistConfig } from "./config/whitelist-env.js";
 import { DEFAULT_WORKSPACE_DIRNAME, getDefaultWorkspaceRootPath } from "./config/workspace-root.js";
@@ -168,6 +169,7 @@ export function loadConfig(): Config {
     const isTest = process.env.NODE_ENV === "test";
 
     const transports = parseRuntimeTransports();
+    const lmstudioEnv = readLmstudioEnvConfig();
 
     const whitelist = readWhitelistEnv({ isTest });
     const ownerConfig = readOwnerEnvConfig({ isTest });
@@ -203,13 +205,13 @@ export function loadConfig(): Config {
         // E08: 工作空间根目录配置
         workspaceRoot: process.env.WORKSPACE_ROOT || getDefaultWorkspaceRootPath(),
         defaultWorkspaceDir: parseDefaultWorkspaceDir(),
-        lmstudioBaseUrl: process.env.LMSTUDIO_BASE_URL,
-        lmstudioModel: process.env.LMSTUDIO_MODEL,
+        lmstudioBaseUrl: lmstudioEnv.baseUrl,
+        lmstudioModel: lmstudioEnv.model,
         agentSystemPrompt: process.env.AGENT_SYSTEM_PROMPT,
         agentSystemPromptFile: process.env.AGENT_SYSTEM_PROMPT_FILE,
-        lmstudioTimeoutMs: process.env.LMSTUDIO_TIMEOUT_MS ? Number(process.env.LMSTUDIO_TIMEOUT_MS) : undefined,
-        lmstudioMaxTokens: process.env.LMSTUDIO_MAX_TOKENS ? Number(process.env.LMSTUDIO_MAX_TOKENS) : undefined,
-        lmstudioApiKey: process.env.LMSTUDIO_API_KEY,
+        lmstudioTimeoutMs: lmstudioEnv.timeoutMs,
+        lmstudioMaxTokens: lmstudioEnv.maxTokens,
+        lmstudioApiKey: lmstudioEnv.apiKey,
         supervisor: {
             enabled: supervisorEnabled,
             temperature: supervisorTemperature,
