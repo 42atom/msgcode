@@ -10,7 +10,7 @@
  * 4. 默认值
  *
  * P5.6.14-R1: 配置域拆分
- * - 新增：runtime.kind、agent.provider、tmux.client
+ * - 新增：runtime.kind、provider.local/provider.api、tmux.client
  * - 保留：runner.default（只读兼容映射）
  *
  * P5.7-R3e: 双模型路由
@@ -30,7 +30,7 @@ type StoredAgentProvider = AgentProvider | LegacyAgentProviderAlias;
 
 /**
  * Workspace 配置（存储在 .msgcode/config.json）
- * P5.6.14-R1: 配置域拆分 - 新增 runtime.kind/agent.provider/tmux.client
+ * P5.6.14-R1: 配置域拆分 - 新增 runtime.kind/provider.local/provider.api/tmux.client
  * P5.7-R3e: 双模型路由 - 新增 model.executor/model.responder
  * P5.7-R24: backend lanes - 新增 model.local.* / model.api.*
  */
@@ -92,7 +92,7 @@ export interface WorkspaceConfig {
 
   /**
    * api 分支当前绑定的 provider id
-   * 第一版兼容旧 agent.provider 读面，逐步收口到这个字段
+   * 第一版兼容旧 agent.provider 读面，新的写面统一收口到这个字段
    */
   "provider.api"?: string;
 
@@ -103,6 +103,13 @@ export interface WorkspaceConfig {
    * - tmux: 透传执行形态（无上下文编排，忠实转发）
    */
   "runtime.kind"?: "agent" | "tmux";
+
+  /**
+   * 当前 agent 执行分支：local | api
+   * - 只在 runtime.kind=agent 时生效
+   * - 作为 workspace 级“当前执行臂”真相
+   */
+  "runtime.lane"?: ModelLane;
 
   /**
    * 当前请求所属 transport（运行时写入）
@@ -123,7 +130,7 @@ export interface WorkspaceConfig {
   "runtime.current_chat_guid"?: string;
 
   /**
-   * Agent Provider（仅 runtime.kind=agent 时有效）
+   * Agent Provider（兼容读字段，不再作为新写面）
    * - agent-backend: 本地后端入口（默认）
    * - minimax: MiniMax 模型
    * - openai: OpenAI API
@@ -278,10 +285,11 @@ export const DEFAULT_WORKSPACE_CONFIG: Required<WorkspaceConfig> = {
   "provider.api": "",
   "policy.mode": "egress-allowed", // 默认允许外联（远程场景避免被门禁卡住；高敏 workspace 可手动切回 local-only）
   "runtime.kind": "agent", // P5.6.14-R1: 默认 agent 形态
+  "runtime.lane": "local", // 当前 agent 分支默认走 local
   "runtime.current_transport": "feishu",
   "runtime.current_chat_id": "",
   "runtime.current_chat_guid": "",
-  "agent.provider": "agent-backend", // P5.7-R9-T6: 默认 agent-backend（中性语义）
+  "agent.provider": "agent-backend", // 兼容默认值：新写面不再落这个字段
   "agent.conflict_mode": "full",
   "tmux.client": "codex", // P5.6.14-R1: 默认 codex client
   "runner.default": "agent-backend", // P5.7-R9-T6: 兼容字段，默认 agent-backend
@@ -562,12 +570,36 @@ export async function getAgentProvider(
 ): Promise<AgentProvider | "none"> {
   const workspaceConfig = await loadWorkspaceConfig(projectDir);
 
-  // 优先读新字段
+  //// 优先走新字段真相
+  if (hasConfigKey(workspaceConfig, "runtime.kind")) {
+    if (workspaceConfig["runtime.kind"] === "tmux") {
+      return "none";
+    }
+
+    const explicitApiProvider = normalizeStoredProviderValue(workspaceConfig["provider.api"]);
+    if (explicitApiProvider) {
+      return normalizeStoredAgentProvider(explicitApiProvider as StoredAgentProvider) || "none";
+    }
+
+    if (workspaceConfig["agent.provider"]) {
+      return normalizeStoredAgentProvider(workspaceConfig["agent.provider"]) || "none";
+    }
+
+    const explicitLocalProvider = normalizeStoredProviderValue(workspaceConfig["provider.local"]);
+    if (explicitLocalProvider || workspaceConfig["runtime.kind"] === "agent") {
+      return "agent-backend";
+    }
+
+    const apiProvider = resolveConfiguredApiProviderId();
+    return normalizeStoredAgentProvider(apiProvider as StoredAgentProvider) || "none";
+  }
+
+  //// 兼容读旧字段
   if (workspaceConfig["agent.provider"]) {
     return normalizeStoredAgentProvider(workspaceConfig["agent.provider"]) || "none";
   }
 
-  // Fallback: 从 runner.default 映射
+  //// 最后才回退 runner.default
   const runner = workspaceConfig["runner.default"];
   const mapped = mapRunnerToKindProviderClient(runner);
   return (mapped.provider as AgentProvider) || "none";
@@ -610,8 +642,15 @@ export async function setRuntimeKind(
   await saveWorkspaceConfig(projectDir, { "runtime.kind": kind });
 }
 
+export async function setRuntimeLane(
+  projectDir: string,
+  lane: ModelLane
+): Promise<void> {
+  await saveWorkspaceConfig(projectDir, { "runtime.lane": lane });
+}
+
 /**
- * 设置 Agent Provider（写配置只写新字段）
+ * 设置 Agent Provider（兼容入口，写配置只写 provider binding）
  * P5.6.14-R1b: 使用 AgentProvider 类型
  *
  * @param projectDir 工作区路径
@@ -622,7 +661,7 @@ export async function setAgentProvider(
   provider: AgentProvider
 ): Promise<void> {
   await saveWorkspaceConfig(projectDir, {
-    "agent.provider": provider,
+    "runtime.lane": provider === "agent-backend" ? "local" : "api",
     ...getProviderBindingPatch(provider),
   });
 }
@@ -704,19 +743,39 @@ export async function getDefaultRunner(
 ): Promise<"agent-backend" | "lmstudio" | "minimax" | "deepseek" | "llama" | "claude" | "openai" | "codex" | "claude-code"> {
   const workspaceConfig = await loadWorkspaceConfig(projectDir);
 
-  // 优先从新字段反向映射
-  if (workspaceConfig["runtime.kind"] === "tmux") {
-    return (workspaceConfig["tmux.client"] || "codex") as "codex" | "claude-code";
-  }
-
-  if (workspaceConfig["runtime.kind"] === "agent") {
-    const provider = normalizeStoredAgentProvider(workspaceConfig["agent.provider"]);
-    if (provider) {
-      return provider as "agent-backend" | "minimax" | "deepseek" | "openai";
+  //// 优先从新字段反向映射
+  if (hasConfigKey(workspaceConfig, "runtime.kind")) {
+    if (workspaceConfig["runtime.kind"] === "tmux") {
+      return (workspaceConfig["tmux.client"] || "codex") as "codex" | "claude-code";
     }
+
+    const explicitApiProvider = normalizeStoredProviderValue(workspaceConfig["provider.api"]);
+    if (explicitApiProvider) {
+      const normalizedProvider = normalizeStoredAgentProvider(explicitApiProvider as StoredAgentProvider);
+      if (normalizedProvider) {
+        return normalizedProvider;
+      }
+    }
+
+    const legacyProvider = normalizeStoredAgentProvider(workspaceConfig["agent.provider"]);
+    if (legacyProvider) {
+      return legacyProvider;
+    }
+
+    const lane = workspaceConfig["runtime.lane"] || resolveActiveAgentLaneFromEnv();
+    if (lane === "local") {
+      return "agent-backend";
+    }
+
+    const apiProvider = resolveConfiguredApiProviderId();
+    const normalizedProvider = normalizeStoredAgentProvider(apiProvider as StoredAgentProvider);
+    if (normalizedProvider) {
+      return normalizedProvider;
+    }
+    return "agent-backend";
   }
 
-  // Fallback: 读旧字段
+  //// Fallback: 读旧字段
   return workspaceConfig["runner.default"] ?? DEFAULT_WORKSPACE_CONFIG["runner.default"];
 }
 
@@ -758,7 +817,7 @@ export async function setDefaultRunner(
   };
 
   if (provider) {
-    configToSave["agent.provider"] = provider;
+    configToSave["runtime.lane"] = provider === "agent-backend" ? "local" : "api";
     Object.assign(configToSave, getProviderBindingPatch(provider));
   }
   if (client) {
@@ -928,9 +987,14 @@ function resolveActiveAgentLaneFromEnv(): ModelLane {
 }
 
 export async function getBackendLane(projectDir: string): Promise<BackendLane> {
-  const kind = await getRuntimeKind(projectDir);
+  const workspaceConfig = await loadWorkspaceConfig(projectDir);
+  const kind = workspaceConfig["runtime.kind"]
+    || mapRunnerToKindProviderClient(workspaceConfig["runner.default"]).kind;
   if (kind === "tmux") {
     return "tmux";
+  }
+  if (workspaceConfig["runtime.lane"]) {
+    return workspaceConfig["runtime.lane"];
   }
   return resolveActiveAgentLaneFromEnv();
 }

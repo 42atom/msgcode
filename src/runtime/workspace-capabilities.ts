@@ -5,6 +5,7 @@ import {
   getAgentProvider,
   getBackendLane,
   getBranchModel,
+  getCurrentLaneProvider,
   getRuntimeKind,
   setBranchModel,
   getTmuxClient,
@@ -75,6 +76,7 @@ export async function readWorkspaceCapabilitySurface(
   const runtimeKind = await getRuntimeKind(workspacePath);
   const lane = await getBackendLane(workspacePath);
   const agentProvider = await getAgentProvider(workspacePath);
+  const currentLaneProvider = await getCurrentLaneProvider(workspacePath);
   const tmuxClient = await getTmuxClient(workspacePath);
 
   if (runtimeKind === "tmux") {
@@ -96,7 +98,7 @@ export async function readWorkspaceCapabilitySurface(
         tmuxClient,
       },
       capabilities: [
-        await readBrainCapability(workspacePath, runtimeKind, lane, agentProvider, tmuxClient),
+        await readBrainCapability(workspacePath, runtimeKind, lane, currentLaneProvider, tmuxClient),
         await readVisionCapability(workspacePath, runtimeKind, lane),
         await readTtsCapability(workspacePath, runtimeKind, lane),
         readAsrCapability(runtimeKind),
@@ -168,7 +170,7 @@ async function readBrainCapability(
   workspacePath: string,
   runtimeKind: "agent" | "tmux",
   lane: BackendLane,
-  agentProvider: AgentProvider | "none",
+  currentLaneProvider: string | undefined,
   tmuxClient: "codex" | "claude-code" | "none",
 ): Promise<WorkspaceCapabilityEntry> {
   if (runtimeKind === "tmux" || lane === "tmux") {
@@ -187,7 +189,7 @@ async function readBrainCapability(
   const localBackend = activeLane === "local" ? resolveLocalBackendRuntime() : null;
   const providerNote = activeLane === "local"
     ? `local:${localBackend?.id ?? "unknown"}`
-    : `api:${agentProvider}`;
+    : `api:${currentLaneProvider ?? "unknown"}`;
 
   return {
     id: "brain",

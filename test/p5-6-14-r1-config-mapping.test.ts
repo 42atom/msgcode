@@ -178,7 +178,7 @@ describe("P5.6.14-R1: 配置映射回归锁", () => {
 
             const config = await loadWorkspaceConfig(workspacePath);
             expect(config["runtime.kind"]).toBe("agent");
-            expect(config["agent.provider"]).toBe("openai");
+            expect(config["provider.api"]).toBe("openai");
         });
 
         it("setDefaultRunner 支持 minimax provider", async () => {
@@ -189,7 +189,7 @@ describe("P5.6.14-R1: 配置映射回归锁", () => {
 
             const config = await loadWorkspaceConfig(workspacePath);
             expect(config["runtime.kind"]).toBe("agent");
-            expect(config["agent.provider"]).toBe("minimax");
+            expect(config["provider.api"]).toBe("minimax");
         });
     });
 

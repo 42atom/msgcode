@@ -95,12 +95,10 @@ describe("P7-TK0409: provider/model 真相基线", () => {
 
     await setAgentProvider(workspacePath, "minimax");
     let config = await loadWorkspaceConfig(workspacePath);
-    expect(config["agent.provider"]).toBe("minimax");
     expect(config["provider.api"]).toBe("minimax");
 
     await setAgentProvider(workspacePath, "agent-backend");
     config = await loadWorkspaceConfig(workspacePath);
-    expect(config["agent.provider"]).toBe("agent-backend");
     expect(config["provider.local"]).toBe("omlx");
   });
 

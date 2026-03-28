@@ -126,7 +126,6 @@ describe("P5.7-R24: backend lanes 命令协议", () => {
 
     await handleBackendCommand({ chatId: CHAT_ID, args: ["local"] });
     config = await loadWorkspaceConfig(workspacePath);
-    expect(config["agent.provider"]).toBe("agent-backend");
     expect(config["provider.local"]).toBe("omlx");
     status = await handleModelCommand({ chatId: CHAT_ID, args: ["status"] });
     expect(status.message).toContain("backend: local");
