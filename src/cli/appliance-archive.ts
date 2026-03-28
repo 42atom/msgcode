@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { Command } from "commander";
+import { getWorkspaceRootFromEnvOrDefault } from "../config/workspace-root.js";
 import { createEnvelope, getWorkspacePath } from "./command-runner.js";
 import { buildMissingWorkspaceError } from "./appliance-common.js";
 import type { Diagnostic, Envelope, CommandStatus } from "../memory/types.js";
@@ -139,7 +140,7 @@ export function registerApplianceArchiveCommands(cmd: Command): void {
       const startTime = Date.now();
       const archivedWorkspacePath = path.isAbsolute(options.workspace)
         ? path.resolve(options.workspace)
-        : path.join(process.env.WORKSPACE_ROOT || path.join(process.env.HOME || "", "msgcode-workspaces"), ".archive", String(options.workspace).trim());
+        : path.join(getWorkspaceRootFromEnvOrDefault(), ".archive", String(options.workspace).trim());
       const restoredPath = getRestoredWorkspacePath(archivedWorkspacePath);
       const warnings: Diagnostic[] = [];
       const errors: Diagnostic[] = [];

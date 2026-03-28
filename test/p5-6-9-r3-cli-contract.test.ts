@@ -133,7 +133,7 @@ describe("P5.6.9-R3: CLI 契约 - 工作区路径", () => {
 
   it("R3-9: 空标签返回默认工作区根目录", () => {
     const path = getWorkspacePath("");
-    expect(path).toContain("msgcode-workspaces");
+    expect(path).toContain("msgcode_works");
   });
 
   it("R3-10: ~ 扩展为 HOME 目录", () => {
@@ -155,7 +155,7 @@ describe("P5.6.9-R3: CLI 契约 - 工作区路径", () => {
 
   it("R3-13: 相对路径解析为 WORKSPACE_ROOT/label", () => {
     const path = getWorkspacePath("myproject");
-    expect(path).toContain("msgcode-workspaces");
+    expect(path).toContain("msgcode_works");
     expect(path).toContain("myproject");
   });
 });

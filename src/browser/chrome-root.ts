@@ -9,10 +9,9 @@
 
 import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { getWorkspaceRootFromEnvOrDefault } from "../config/workspace-root.js";
 
-const DEFAULT_WORKSPACE_ROOT = join(homedir(), "msgcode-workspaces");
 const DEFAULT_CHROME_PROFILES_ROOT = "chrome-profiles";
 const DEFAULT_CHROME_ROOT_NAME = "work-default";
 const DEFAULT_REMOTE_DEBUGGING_PORT = 9222;
@@ -60,8 +59,7 @@ export interface ChromeRootOptions {
 }
 
 function resolveWorkspaceRoot(): string {
-  const raw = (process.env.WORKSPACE_ROOT || "").trim();
-  return raw || DEFAULT_WORKSPACE_ROOT;
+  return getWorkspaceRootFromEnvOrDefault();
 }
 
 export function getChromeProfilesRoot(): string {

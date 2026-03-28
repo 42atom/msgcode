@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { logger } from "./logger/index.js";
+import { DEFAULT_WORKSPACE_DIRNAME, getDefaultWorkspaceRootPath } from "./config/workspace-root.js";
 import { parseRuntimeTransports, type RuntimeTransport } from "./config/transports.js";
 
 /**
@@ -174,7 +175,7 @@ function parseNumber(value: string | undefined, fallback: number): number {
 
 function parseDefaultWorkspaceDir(): string {
     const raw = (process.env.MSGCODE_DEFAULT_WORKSPACE_DIR || "").trim();
-    const dir = raw || "default";
+    const dir = raw || DEFAULT_WORKSPACE_DIRNAME;
     // 仅允许相对路径片段（与 /bind 一致：禁止 /、..、~）
     if (dir.startsWith("/") || dir.includes("..") || dir.includes("~")) {
         throw new Error("MSGCODE_DEFAULT_WORKSPACE_DIR 必须是相对路径（不能以 / 开头，不能包含 .. 或 ~）");
@@ -283,7 +284,7 @@ export function loadConfig(): Config {
         groupRoutes,
         logLevel: (process.env.LOG_LEVEL as Config["logLevel"]) || "info",
         // E08: 工作空间根目录配置
-        workspaceRoot: process.env.WORKSPACE_ROOT || path.join(os.homedir(), "msgcode-workspaces"),
+        workspaceRoot: process.env.WORKSPACE_ROOT || getDefaultWorkspaceRootPath(),
         defaultWorkspaceDir: parseDefaultWorkspaceDir(),
         lmstudioBaseUrl: process.env.LMSTUDIO_BASE_URL,
         lmstudioModel: process.env.LMSTUDIO_MODEL,

@@ -518,7 +518,7 @@ export function registerApplianceSurfaceCommands(cmd: Command): void {
         errors.push({
           code: "APPLIANCE_WORKSPACE_ROOT_MISSING",
           message: "工作区根目录不存在",
-          hint: "检查 WORKSPACE_ROOT 或先创建 msgcode-workspaces",
+          hint: "检查 WORKSPACE_ROOT 或先创建 msgcode_works",
           details: { workspaceRoot },
         });
       }

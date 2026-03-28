@@ -58,7 +58,7 @@ describe("appliance general contract", () => {
     expect(typeof payload.data.startup.installed).toBe("boolean");
   });
 
-  it("缺少 WORKSPACE_ROOT 时应返回 warning，但不发明默认值", async () => {
+  it("缺少 WORKSPACE_ROOT 时应回到默认工作区根目录", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);
     const homeRoot = path.join(root, "home");
@@ -86,8 +86,8 @@ describe("appliance general contract", () => {
 
     const payload = JSON.parse(stdout);
     expect(payload.exitCode).toBe(0);
-    expect(payload.status).toBe("warning");
-    expect(payload.data.workspaceRoot).toBe("");
-    expect(payload.warnings.some((warning: { code?: string }) => warning.code === "WORKSPACE_GENERAL_ROOT_MISSING")).toBe(true);
+    expect(payload.status).toBe("pass");
+    expect(payload.data.workspaceRoot).toBe(path.join(homeRoot, "msgcode_works"));
+    expect(payload.warnings.some((warning: { code?: string }) => warning.code === "WORKSPACE_GENERAL_ROOT_MISSING")).toBe(false);
   });
 });

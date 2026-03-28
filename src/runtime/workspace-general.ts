@@ -1,4 +1,5 @@
 import path from "node:path";
+import { getWorkspaceRootFromEnvOrDefault } from "../config/workspace-root.js";
 import type { Diagnostic } from "../memory/types.js";
 import { getVersionInfo } from "../version.js";
 import {
@@ -31,22 +32,10 @@ export async function readWorkspaceGeneralSurface(
   workspacePath: string,
 ): Promise<{ data: WorkspaceGeneralSurfaceData; warnings: Diagnostic[] }> {
   const warnings: Diagnostic[] = [];
-  const versionInfo = getVersionInfo();
   const launchRuntime = await readLaunchAgentRuntime(process.env);
   const launchLogs = resolveLaunchAgentLogPaths(process.env);
   const logDir = resolveMsgcodeLogDir(process.env);
-  const workspaceRoot = String(versionInfo.workspaceRoot ?? "").trim();
-
-  if (!workspaceRoot) {
-    warnings.push({
-      code: "WORKSPACE_GENERAL_ROOT_MISSING",
-      message: "当前没有声明 WORKSPACE_ROOT",
-      hint: "设置 WORKSPACE_ROOT 后，通用页才能稳定显示场景工作区根目录",
-      details: {
-        workspacePath,
-      },
-    });
-  }
+  const workspaceRoot = getWorkspaceRootFromEnvOrDefault();
 
   return {
     data: {

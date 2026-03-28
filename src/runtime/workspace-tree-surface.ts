@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import path from "node:path";
+import { getWorkspaceRootFromEnvOrDefault } from "../config/workspace-root.js";
 import type { Diagnostic } from "../memory/types.js";
 import { readWorkspaceThreadSummaries } from "./workspace-thread-surface.js";
 
@@ -24,7 +25,7 @@ export interface WorkspaceTreeSurfaceData {
 }
 
 export function getWorkspaceRootPath(): string {
-  return process.env.WORKSPACE_ROOT || path.join(process.env.HOME || "", "msgcode-workspaces");
+  return getWorkspaceRootFromEnvOrDefault();
 }
 
 export function getWorkspaceRootArchivePath(workspaceRoot: string): string {

@@ -10,6 +10,7 @@
 
 import { randomUUID } from "node:crypto";
 import { isAbsolute, join, resolve } from "node:path";
+import { getWorkspaceRootFromEnvOrDefault } from "../config/workspace-root.js";
 import type { Envelope, Diagnostic } from "../memory/types.js";
 
 // ============================================
@@ -69,7 +70,7 @@ export function createEnvelope<T>(
  * @returns 绝对路径
  */
 export function getWorkspacePath(label: string): string {
-  const workspaceRoot = process.env.WORKSPACE_ROOT || join(process.env.HOME || "", "msgcode-workspaces");
+  const workspaceRoot = getWorkspaceRootFromEnvOrDefault();
   const raw = String(label || "").trim();
   if (!raw) return join(workspaceRoot, raw);
   if (raw === "~") return process.env.HOME ? process.env.HOME : raw;
