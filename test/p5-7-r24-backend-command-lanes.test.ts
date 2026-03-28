@@ -7,6 +7,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { loadWorkspaceConfig } from "../src/config/workspace.js";
 import { setRoute } from "../src/routes/store.js";
 import {
   handleApiCommand,
@@ -85,6 +86,9 @@ describe("P5.7-R24: backend lanes 命令协议", () => {
     await handleTextModelCommand({ chatId: CHAT_ID, args: ["local-text-model"] });
     await handleVisionModelCommand({ chatId: CHAT_ID, args: ["local-vision-model"] });
 
+    let config = await loadWorkspaceConfig(workspacePath);
+    expect(config["provider.local"]).toBe("omlx");
+
     let status = await handleModelCommand({ chatId: CHAT_ID, args: ["status"] });
     expect(status.success).toBe(true);
     expect(status.message).toContain("backend: local");
@@ -93,6 +97,8 @@ describe("P5.7-R24: backend lanes 命令协议", () => {
     expect(status.message).toContain("embedding-model: auto");
 
     await handleApiCommand({ chatId: CHAT_ID, args: ["deepseek"] });
+    config = await loadWorkspaceConfig(workspacePath);
+    expect(config["provider.api"]).toBe("deepseek");
     status = await handleModelCommand({ chatId: CHAT_ID, args: ["status"] });
     expect(status.message).toContain("backend: local");
     expect(status.message).toContain("api-provider: deepseek");
@@ -119,6 +125,9 @@ describe("P5.7-R24: backend lanes 命令协议", () => {
     expect(status.message).toContain("vision-model: local-only (privacy-local-vlm)");
 
     await handleBackendCommand({ chatId: CHAT_ID, args: ["local"] });
+    config = await loadWorkspaceConfig(workspacePath);
+    expect(config["agent.provider"]).toBe("agent-backend");
+    expect(config["provider.local"]).toBe("omlx");
     status = await handleModelCommand({ chatId: CHAT_ID, args: ["status"] });
     expect(status.message).toContain("backend: local");
     expect(status.message).toContain("text-model: local-text-model");

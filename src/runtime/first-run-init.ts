@@ -11,6 +11,7 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, writeFile } from "node:fs/promises";
 import { saveWorkspaceConfig } from "../config/workspace.js";
+import { resolveConfiguredLocalBackendId } from "../local-backend/registry.js";
 
 const DEFAULT_GLOBAL_SOUL = `# SOUL
 
@@ -144,6 +145,7 @@ export async function ensureWorkspaceFirstRun(args: {
       "profile.name": "",
       "runtime.kind": "agent",
       "agent.provider": "agent-backend",
+      "provider.local": resolveConfiguredLocalBackendId(),
     });
     result.created.push(configPath);
   }

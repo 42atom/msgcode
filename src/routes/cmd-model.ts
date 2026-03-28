@@ -14,12 +14,15 @@ import { join } from "node:path";
 import type { CommandHandlerOptions, CommandResult } from "./cmd-types.js";
 import {
   getBackendLane,
+  getBranchProvider,
   getBranchModel,
   getConflictMode,
   getPolicyMode,
   getTmuxClient,
   loadWorkspaceConfig,
   saveWorkspaceConfig,
+  setAgentProvider,
+  setBranchProvider,
   setBranchModel,
   setConflictMode,
   setPolicyMode,
@@ -258,8 +261,8 @@ function resolveBoundWorkspace(chatId: string): { projectDir: string; label?: st
 
 async function buildModelStatus(projectDir: string): Promise<string> {
   const backend = await getBackendLane(projectDir);
-  const localApp = getConfiguredLocalApp();
-  const apiProvider = getConfiguredApiProvider();
+  const localApp = (await getBranchProvider(projectDir, "local")) as LocalAgentBackendId | undefined || getConfiguredLocalApp();
+  const apiProvider = (await getBranchProvider(projectDir, "api")) as ApiProviderId | undefined || getConfiguredApiProvider();
   const tmuxClient = getTmuxClientLabel(await getTmuxClient(projectDir));
   const conflictMode = await getConflictMode(projectDir);
 
@@ -416,6 +419,7 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
     const localApp = getConfiguredLocalApp();
     setConfiguredLocalApp(localApp);
     setActiveAgentProvider("agent-backend");
+    await setAgentProvider(bound.projectDir, "agent-backend");
     return {
       success: true,
       message: [
@@ -430,6 +434,7 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
   const apiProvider = getConfiguredApiProvider();
   setConfiguredApiProvider(apiProvider);
   setActiveAgentProvider(apiProvider);
+  await setAgentProvider(bound.projectDir, apiProvider);
   return {
     success: true,
     message: [
@@ -467,9 +472,11 @@ export async function handleLocalCommand(options: CommandHandlerOptions): Promis
   }
 
   setConfiguredLocalApp(requested);
+  await setBranchProvider(bound.projectDir, "local", requested);
   const backend = await getBackendLane(bound.projectDir);
   if (backend === "local") {
     setActiveAgentProvider("agent-backend");
+    await setAgentProvider(bound.projectDir, "agent-backend");
   }
 
   return {
@@ -509,9 +516,11 @@ export async function handleApiCommand(options: CommandHandlerOptions): Promise<
   }
 
   setConfiguredApiProvider(requested);
+  await setBranchProvider(bound.projectDir, "api", requested);
   const backend = await getBackendLane(bound.projectDir);
   if (backend === "api") {
     setActiveAgentProvider(requested);
+    await setAgentProvider(bound.projectDir, requested);
   }
 
   return {
