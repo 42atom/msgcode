@@ -144,7 +144,6 @@ export async function ensureWorkspaceFirstRun(args: {
     await saveWorkspaceConfig(result.workspacePath, {
       "profile.name": "",
       "runtime.kind": "agent",
-      "agent.provider": "agent-backend",
       "provider.local": resolveConfiguredLocalBackendId(),
     });
     result.created.push(configPath);

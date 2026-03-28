@@ -50,5 +50,8 @@ describe("first-run init", () => {
     expect(orgContent).toContain("交税地：");
     expect(orgContent).toContain("统一社会信用代码：");
     expect(configContent["profile.name"]).toBe("");
+    expect(configContent["runtime.kind"]).toBe("agent");
+    expect(configContent["provider.local"]).toBeTruthy();
+    expect(Object.hasOwn(configContent, "agent.provider")).toBe(false);
   });
 });
