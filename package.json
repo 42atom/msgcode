@@ -21,9 +21,10 @@
     "test:all": "npm test && npm run bdd && npm run docs:check",
     "docs:check": "NODE_OPTIONS=\"--import tsx\" node scripts/check-doc-sync.ts",
     "jsonl:check": "tsx scripts/test-jsonl-parser.ts",
-    "lmstudio:toolstress": "tsx scripts/lmstudio/toolcall-stress.ts --base-url http://127.0.0.1:1234 --iterations 20 --timeout-ms 60000",
+    "lmstudio:smoke": "NODE_OPTIONS=\"--import tsx\" node scripts/toolloop-smoke.ts",
+    "lmstudio:toolstress": "tsx scripts/p5-7-r3c-matrix-runner.ts",
     "mlx:toolstress": "npm run lmstudio:toolstress",
-    "mlx:smoke": "npm run lmstudio:toolstress",
+    "mlx:smoke": "npm run lmstudio:smoke",
     "memory:e2e": "NODE_OPTIONS=\"--import tsx\" tsx scripts/memory/e2e-recall.ts"
   },
   "keywords": [

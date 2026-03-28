@@ -115,6 +115,8 @@ export const EXEC_TOOL_PROTOCOL_CONSTRAINT = loadPromptFragmentSync(
 );
 export const CONFLICT_MODE_FULL_CONSTRAINT = loadPromptFragmentSync(CONFLICT_MODE_FULL_FILE);
 export const CONFLICT_MODE_ASSISTED_CONSTRAINT = loadPromptFragmentSync(CONFLICT_MODE_ASSISTED_FILE);
+export const EXEC_FINAL_OUTPUT_CONSTRAINT =
+    "工具轮结束后，最终对用户可见的 answer 严禁包含 <think>、</think>、<tool_call>、</tool_call>、<invoke>、<parameter>、reasoning_content 或任何协议残片。最终回答只保留用户需要看到的正文。若用户要求“只返回文件内容”“只回复一个词”或“只输出结果”，就严格只输出该正文本身，不加解释、引号、前缀、后缀或多余句子。";
 
 export const READ_FILE_PREVIEW_CONSTRAINT =
     "若 read_file 的 tool_result 预览里出现 [lastNonEmptyLine]，它就是该文件尾部最后一条非空行；回答尾行/最后一行类问题时优先直接使用这条事实，不要把 [EOF] 当成正文内容。";
@@ -280,6 +282,7 @@ export function buildExecSystemPrompt(
 
     // 2. 执行核协议（禁止自然语言直答）
     parts.push(EXEC_TOOL_PROTOCOL_CONSTRAINT);
+    parts.push(EXEC_FINAL_OUTPUT_CONSTRAINT);
     parts.push(READ_FILE_PREVIEW_CONSTRAINT);
     parts.push(FILE_FACT_VERIFICATION_CONSTRAINT);
     parts.push(IMAGE_FOLLOWUP_FACT_REUSE_CONSTRAINT);

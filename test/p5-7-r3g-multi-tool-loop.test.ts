@@ -99,6 +99,67 @@ describe("P5.7-R3g: Tool Loop Multi-Tool (Behavior Lock)", () => {
         }
     });
 
+    it("真实工具闭环后的最终回答应裁掉 think 残片，只保留正文", async () => {
+        const originalFetch = globalThis.fetch;
+        const workspacePath = await createToolEnabledWorkspace();
+        await writeFile(join(workspacePath, ".msgcode", "probe.txt"), "REAL_LOOP_OK", "utf-8");
+        let callCount = 0;
+
+        globalThis.fetch = (async () => {
+            callCount += 1;
+
+            if (callCount === 1) {
+                return asJsonResponse({
+                    choices: [{
+                        message: {
+                            role: "assistant",
+                            content: "我先读文件再答复。</think>",
+                            tool_calls: [{
+                                id: "call_strip_think_1",
+                                type: "function",
+                                function: {
+                                    name: "read_file",
+                                    arguments: JSON.stringify({ path: ".msgcode/probe.txt" }),
+                                },
+                            }],
+                        },
+                        finish_reason: "tool_calls",
+                    }],
+                });
+            }
+
+            return asJsonResponse({
+                choices: [{
+                    message: {
+                        role: "assistant",
+                        content: "文件内容是 REAL_LOOP_OK，所以我只返回正文。</think>REAL_LOOP_OK",
+                    },
+                    finish_reason: "stop",
+                }],
+            });
+        }) as typeof fetch;
+
+        try {
+            const result = await runLmStudioToolLoop({
+                baseUrl: "http://127.0.0.1:1234",
+                model: "test-model",
+                prompt: "读取 probe.txt，并且最终只返回文件内容",
+                workspacePath,
+                timeoutMs: 10_000,
+                backendRuntime: localOpenAiRuntime,
+            });
+
+            expect(callCount).toBe(2);
+            expect(result.answer).toBe("REAL_LOOP_OK");
+            expect(result.actionJournal.length).toBe(1);
+            expect(result.actionJournal[0].tool).toBe("read_file");
+            expect(result.actionJournal[0].ok).toBe(true);
+        } finally {
+            globalThis.fetch = originalFetch;
+            await rm(workspacePath, { recursive: true, force: true });
+        }
+    });
+
     it("单轮多个工具应按 FIFO 顺序执行", async () => {
         const originalFetch = globalThis.fetch;
         const workspacePath = await createToolEnabledWorkspace();
@@ -233,6 +294,8 @@ describe("P5.7-R3g: Tool Loop Multi-Tool (Behavior Lock)", () => {
                 prompt: "执行两轮工具",
                 workspacePath,
                 timeoutMs: 10_000,
+                perTurnToolCallLimit: 3,
+                perTurnToolStepLimit: 5,
                 backendRuntime: localOpenAiRuntime,
             });
 
@@ -241,6 +304,8 @@ describe("P5.7-R3g: Tool Loop Multi-Tool (Behavior Lock)", () => {
             expect(result.actionJournal.length).toBe(2);
             expect(result.actionJournal[0].tool).toBe("bash");
             expect(result.actionJournal[1].tool).toBe("read_file");
+            expect(result.remainingToolCalls).toBe(1);
+            expect(result.remainingSteps).toBe(3);
         } finally {
             globalThis.fetch = originalFetch;
             await rm(workspacePath, { recursive: true, force: true });

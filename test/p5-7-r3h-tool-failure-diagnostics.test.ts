@@ -206,7 +206,7 @@ describe("P5.7-R3h: Tool Failure Diagnostics (Behavior Lock)", () => {
                     choices: [{
                         message: {
                             role: "assistant",
-                            content: "这次命令没有执行成功，我先停在这里，错误我已经记录下来了。",
+                            content: "我先整理一下失败事实，再给用户结果。</think>这次命令没有执行成功，我先停在这里，错误我已经记录下来了。",
                         },
                         finish_reason: "stop",
                     }],
@@ -224,7 +224,7 @@ describe("P5.7-R3h: Tool Failure Diagnostics (Behavior Lock)", () => {
                 });
 
                 expect(callCount).toBe(2);
-                expect(result.answer).toContain("没有执行成功");
+                expect(result.answer).toBe("这次命令没有执行成功，我先停在这里，错误我已经记录下来了。");
                 expect(result.answer).not.toContain("TOOL_EXEC_FAILED");
                 expect(result.actionJournal.length).toBe(1);
                 expect(result.actionJournal[0].ok).toBe(false);

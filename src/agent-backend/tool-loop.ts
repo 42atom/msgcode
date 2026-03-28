@@ -523,6 +523,7 @@ function buildCompletedToolLoopResult(params: CompletedToolLoopParams): AgentToo
         }
         : undefined;
     const metadataRoute = firstCall !== undefined ? "tool" : "no-tool";
+    const answer = normalizeCompletedToolLoopAnswer(params.answer, params.executedToolCalls.length);
 
     logger.info("agent final response metadata", {
         module: "agent-backend/tool-loop",
@@ -535,16 +536,33 @@ function buildCompletedToolLoopResult(params: CompletedToolLoopParams): AgentToo
     });
 
     return {
-        answer: params.answer,
+        answer,
         toolCall: firstCall,
         actionJournal: params.actionJournal,
         decisionSource: params.executedToolCalls.length === 0 ? "model" : undefined,
         quotaProfile: params.quotaProfile,
         perTurnToolCallLimit: params.perTurnToolCallLimit,
         perTurnToolStepLimit: params.perTurnToolStepLimit,
-        remainingToolCalls: params.perTurnToolCallLimit,
-        remainingSteps: params.perTurnToolStepLimit - params.executedToolCalls.length,
+        remainingToolCalls: Math.max(0, params.perTurnToolCallLimit - params.executedToolCalls.length),
+        remainingSteps: Math.max(0, params.perTurnToolStepLimit - params.executedToolCalls.length),
     };
+}
+
+function normalizeCompletedToolLoopAnswer(answer: string, executedToolCallCount: number): string {
+    if (executedToolCallCount === 0) {
+        return answer;
+    }
+
+    const raw = answer ?? "";
+    const lower = raw.toLowerCase();
+    const closingTag = "</think>";
+    const idx = lower.lastIndexOf(closingTag);
+    if (idx < 0) {
+        return raw;
+    }
+
+    const visible = raw.slice(idx + closingTag.length).trimStart();
+    return visible || raw;
 }
 
 function serializeExecutedToolResults(roundExecutedToolCalls: ExecutedToolCall[]): SerializedExecutedToolResult[] {

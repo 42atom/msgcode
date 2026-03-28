@@ -12,6 +12,7 @@
 import { describe, it, expect } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { buildExecSystemPrompt as buildExecSystemPromptFromModule } from "../src/agent-backend/prompt.js";
 
 function readPromptSource(): string {
     return fs.readFileSync(path.join(process.cwd(), "src/agent-backend", "prompt.ts"), "utf-8");
@@ -121,6 +122,14 @@ describe("P5.7-R3l-2: Dialog/Exec Prompt 拆分", () => {
             expect(code).toContain("IMAGE_FILE_READ_CONSTRAINT");
             expect(code).toContain("不要用 read_file 读取图片本体");
             expect(code).toContain("png/jpg/jpeg/webp");
+        });
+
+        it("buildExecSystemPrompt 应包含最终交付纯输出规则", () => {
+            const result = buildExecSystemPromptFromModule("基础提示词", false);
+
+            expect(result).toContain("严禁包含 <think>");
+            expect(result).toContain("只返回文件内容");
+            expect(result).toContain("只回复一个词");
         });
 
         it("system prompt 应支持文件引用（用于反复调试）", () => {
