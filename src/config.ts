@@ -15,9 +15,14 @@ import path from "node:path";
 import os from "node:os";
 import { logger } from "./logger/index.js";
 import { readFeishuEnvConfig } from "./config/feishu-env.js";
+import { readGroupRoutesFromEnv, type GroupConfig } from "./config/group-routes-env.js";
 import { readOwnerEnvConfig } from "./config/owner-env.js";
+import { isIdentifierWhitelisted, readWhitelistEnv, type WhitelistConfig } from "./config/whitelist-env.js";
 import { DEFAULT_WORKSPACE_DIRNAME, getDefaultWorkspaceRootPath } from "./config/workspace-root.js";
 import { parseRuntimeTransports, type RuntimeTransport } from "./config/transports.js";
+
+export type { GroupConfig } from "./config/group-routes-env.js";
+export type { WhitelistConfig } from "./config/whitelist-env.js";
 
 /**
  * 获取配置文件路径
@@ -72,23 +77,6 @@ function getConfigPath(): string {
 // 加载 .env（使用优先级路径）
 const configPath = getConfigPath();
 dotenv.config({ path: configPath });
-
-/**
- * 群组配置
- */
-export interface GroupConfig {
-    chatId: string;
-    projectDir?: string;
-    botType?: string;
-}
-
-/**
- * 白名单配置
- */
-export interface WhitelistConfig {
-    phones: string[];
-    emails: string[];
-}
 
 /**
  * 完整配置
@@ -174,51 +162,6 @@ function parseDefaultWorkspaceDir(): string {
 }
 
 /**
- * 解析电话号码列表
- */
-function parsePhones(value: string | undefined): string[] {
-    if (!value) return [];
-    return value.split(",").map(s => s.trim()).filter(Boolean);
-}
-
-/**
- * 解析邮箱列表
- */
-function parseEmails(value: string | undefined): string[] {
-    if (!value) return [];
-    return value.split(",").map(s => s.trim()).filter(Boolean);
-}
-
-/**
- * 解析群组配置
- * 格式: GROUP_<名称>=<chatId>[:<项目目录>[:<bot类型>]]
- */
-function parseGroupConfig(value: string): GroupConfig {
-    const parts = value.split(":");
-    return {
-        chatId: parts[0],
-        projectDir: parts[1],
-        botType: parts[2],
-    };
-}
-
-/**
- * 解析群组路由配置
- */
-function parseGroupRoutes(): Map<string, GroupConfig> {
-    const routes = new Map<string, GroupConfig>();
-
-    for (const [key, value] of Object.entries(process.env)) {
-        if (key.startsWith("GROUP_") && value) {
-            const name = key.replace("GROUP_", "").toLowerCase();
-            routes.set(name, parseGroupConfig(value));
-        }
-    }
-
-    return routes;
-}
-
-/**
  * 加载配置
  */
 export function loadConfig(): Config {
@@ -226,8 +169,7 @@ export function loadConfig(): Config {
 
     const transports = parseRuntimeTransports();
 
-    const phones = parsePhones(process.env.MY_PHONE);
-    const emails = parseEmails(process.env.MY_EMAIL);
+    const whitelist = readWhitelistEnv({ isTest });
     const ownerConfig = readOwnerEnvConfig({ isTest });
     const supervisorEnabled = process.env.SUPERVISOR_ENABLED
         ? parseBool(process.env.SUPERVISOR_ENABLED)
@@ -235,11 +177,11 @@ export function loadConfig(): Config {
     const supervisorTemperature = parseNumber(process.env.SUPERVISOR_TEMPERATURE, 0.1);
     const supervisorMaxTokens = Math.max(32, Math.floor(parseNumber(process.env.SUPERVISOR_MAX_TOKENS, 300)));
 
-    const groupRoutes = parseGroupRoutes();
+    const groupRoutes = readGroupRoutesFromEnv();
 
     // 测试环境：不要求真实用户白名单（避免 CI / 本地跑测依赖个人配置）
     if (!isTest) {
-        if (phones.length === 0 && emails.length === 0) {
+        if (whitelist.phones.length === 0 && whitelist.emails.length === 0) {
             throw new Error("白名单为空 (MY_PHONE / MY_EMAIL)，为安全起见请至少配置一项");
         }
         if (ownerConfig.ownerOnlyInGroup && ownerConfig.ownerIdentifiers.length === 0) {
@@ -255,10 +197,7 @@ export function loadConfig(): Config {
 
     return {
         transports,
-        whitelist: {
-            phones: isTest && phones.length === 0 ? ["+10000000000"] : phones,
-            emails: isTest && emails.length === 0 ? ["test@example.com"] : emails,
-        },
+        whitelist,
         groupRoutes,
         logLevel: (process.env.LOG_LEVEL as Config["logLevel"]) || "info",
         // E08: 工作空间根目录配置
@@ -292,25 +231,7 @@ export const config = loadConfig();
  * 检查是否在白名单中
  */
 export function isWhitelisted(identifier: string): boolean {
-    const { whitelist } = config;
-
-    // 检查电话号码（支持多种格式）
-    for (const phone of whitelist.phones) {
-        const normalizedPhone = phone.replace(/\D/g, ""); // 移除非数字
-        const normalizedIdentifier = identifier.replace(/\D/g, "");
-        if (normalizedIdentifier.includes(normalizedPhone) || normalizedPhone.includes(normalizedIdentifier)) {
-            return true;
-        }
-    }
-
-    // 检查邮箱
-    for (const email of whitelist.emails) {
-        if (identifier.toLowerCase() === email.toLowerCase()) {
-            return true;
-        }
-    }
-
-    return false;
+    return isIdentifierWhitelisted(identifier, config.whitelist);
 }
 
 export type PrimaryOwnerChannel = keyof Config["primaryOwnerIds"];
