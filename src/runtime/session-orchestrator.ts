@@ -39,6 +39,40 @@ export interface SessionResult {
   error?: string;
 }
 
+type SessionRunnerConfig = NonNullable<RunnerInfo["runnerConfig"]>;
+
+function normalizeLegacyApiRunner(
+  raw: string | undefined,
+): SessionRunnerConfig | undefined {
+  const normalized = (raw || "").trim().toLowerCase();
+  if (
+    normalized === "openai" ||
+    normalized === "minimax" ||
+    normalized === "deepseek"
+  ) {
+    return normalized;
+  }
+  return undefined;
+}
+
+function normalizeLegacyLocalRunner(
+  raw: string | undefined,
+): SessionRunnerConfig | undefined {
+  const normalized = (raw || "").trim().toLowerCase();
+  if (normalized === "lmstudio") {
+    return "lmstudio";
+  }
+  if (
+    normalized === "agent-backend" ||
+    normalized === "llama" ||
+    normalized === "claude" ||
+    normalized === "omlx"
+  ) {
+    return "agent-backend";
+  }
+  return undefined;
+}
+
 // ============================================
 // Runner 解析
 // ============================================
@@ -52,29 +86,60 @@ export interface SessionResult {
 export async function resolveRunner(projectDir?: string): Promise<RunnerInfo> {
   if (!projectDir) return { runner: "direct" };
 
-  try {
-    const { getPolicyMode, getDefaultRunner } = await import("../config/workspace.js");
-    const mode = await getPolicyMode(projectDir);
-    const r = await getDefaultRunner(projectDir);
+  const {
+    DEFAULT_WORKSPACE_CONFIG,
+    readWorkspaceConfigStrict,
+  } = await import("../config/workspace.js");
 
-    // 判断是否为 tmux runner (归一化为 "tmux" | "direct")
-    const isTmuxRunner = r === "codex" || r === "claude-code";
-    const runner: RunnerType = isTmuxRunner ? "tmux" : "direct";
+  const workspaceConfig = await readWorkspaceConfigStrict(projectDir);
+  const mode = workspaceConfig["policy.mode"] ?? DEFAULT_WORKSPACE_CONFIG["policy.mode"];
+  const legacyRunner = workspaceConfig["runner.default"];
+  const runtimeKind = workspaceConfig["runtime.kind"]
+    ?? (legacyRunner === "codex" || legacyRunner === "claude-code" ? "tmux" : "agent");
 
-    // Note: codex and claude-code are tmux runners (need egress)
-    if (runner === "tmux" && mode === "local-only") {
+  //// tmux 执行臂直接走当前 tmux 真相
+  if (runtimeKind === "tmux") {
+    const tmuxClient = workspaceConfig["tmux.client"]
+      ?? (legacyRunner === "codex" || legacyRunner === "claude-code" ? legacyRunner : DEFAULT_WORKSPACE_CONFIG["tmux.client"]);
+    const runnerConfig = tmuxClient;
+    if (mode === "local-only") {
       return {
-        runner,
-        runnerConfig: r,
+        runner: "tmux",
+        runnerConfig,
         blockedReason:
           "当前策略模式为 local-only（禁止外网访问），无法使用 Codex/Claude Code 执行臂。\n\n请执行: /policy on （或 /policy egress-allowed）",
       };
     }
 
-    return { runner, runnerConfig: r };
-  } catch {
-    return { runner: "direct" };
+    return {
+      runner: "tmux",
+      runnerConfig,
+    };
   }
+
+  //// agent 执行臂优先走当前 lane/provider 真相
+  const lane = workspaceConfig["runtime.lane"] ?? DEFAULT_WORKSPACE_CONFIG["runtime.lane"];
+  const legacyAgentProvider = workspaceConfig["agent.provider"];
+  if (lane === "api") {
+    const provider = normalizeLegacyApiRunner(workspaceConfig["provider.api"])
+      || normalizeLegacyApiRunner(legacyAgentProvider)
+      || normalizeLegacyApiRunner(legacyRunner);
+    if (provider) {
+      return { runner: "direct", runnerConfig: provider };
+    }
+    return { runner: "direct", runnerConfig: "agent-backend" };
+  }
+
+  if (lane === "local") {
+    const provider = normalizeLegacyLocalRunner(workspaceConfig["provider.local"])
+      || normalizeLegacyLocalRunner(legacyAgentProvider)
+      || normalizeLegacyLocalRunner(legacyRunner);
+    if (provider === "lmstudio") {
+      return { runner: "direct", runnerConfig: "lmstudio" };
+    }
+  }
+
+  return { runner: "direct", runnerConfig: "agent-backend" };
 }
 
 // ============================================

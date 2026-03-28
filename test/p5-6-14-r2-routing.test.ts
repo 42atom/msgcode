@@ -189,5 +189,14 @@ describe("P5.6.14-R2: 路由收口回归锁", () => {
             expect(result.runner).toBe("tmux");
             expect(result.blockedReason).toContain("local-only");
         });
+
+        it("坏 config.json 不应静默伪装成 direct runner", async () => {
+            const { resolveRunner } = await import("../src/runtime/session-orchestrator.js");
+            const configDir = path.join(workspacePath, ".msgcode");
+            await fs.mkdir(configDir, { recursive: true });
+            await fs.writeFile(path.join(configDir, "config.json"), "{\n  \"runtime.kind\": ", "utf-8");
+
+            await expect(resolveRunner(workspacePath)).rejects.toThrow();
+        });
     });
 });

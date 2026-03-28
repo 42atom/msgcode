@@ -2,7 +2,6 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import type { Diagnostic } from "../memory/types.js";
 import {
-  getAgentProvider,
   getBackendLane,
   getBranchModel,
   getCurrentLaneProvider,
@@ -75,9 +74,9 @@ export async function readWorkspaceCapabilitySurface(
   const warnings: Diagnostic[] = [];
   const runtimeKind = await getRuntimeKind(workspacePath);
   const lane = await getBackendLane(workspacePath);
-  const agentProvider = await getAgentProvider(workspacePath);
   const currentLaneProvider = await getCurrentLaneProvider(workspacePath);
   const tmuxClient = await getTmuxClient(workspacePath);
+  const agentProvider = normalizeRuntimeAgentProvider(runtimeKind, lane, currentLaneProvider);
 
   if (runtimeKind === "tmux") {
     warnings.push({
@@ -110,6 +109,27 @@ export async function readWorkspaceCapabilitySurface(
     },
     warnings,
   };
+}
+
+function normalizeRuntimeAgentProvider(
+  runtimeKind: "agent" | "tmux",
+  lane: BackendLane,
+  currentLaneProvider: string | undefined,
+): AgentProvider | "none" {
+  if (runtimeKind === "tmux" || lane === "tmux") {
+    return "none";
+  }
+  if (lane === "local") {
+    return "agent-backend";
+  }
+  if (
+    currentLaneProvider === "openai" ||
+    currentLaneProvider === "minimax" ||
+    currentLaneProvider === "deepseek"
+  ) {
+    return currentLaneProvider;
+  }
+  return "none";
 }
 
 export function isWritableWorkspaceCapabilityId(value: string): value is WritableWorkspaceCapabilityId {
