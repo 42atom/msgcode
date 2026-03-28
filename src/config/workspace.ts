@@ -326,6 +326,12 @@ export async function loadWorkspaceConfig(
   }
 }
 
+export async function readWorkspaceConfigStrict(
+  projectDir: string
+): Promise<WorkspaceConfig> {
+  return readWorkspaceConfigForMutation(projectDir);
+}
+
 /**
  * 写入 workspace 配置
  *

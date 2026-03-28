@@ -174,4 +174,39 @@ describe("appliance profile contract", () => {
     expect(payload.warnings.some((warning: { code?: string }) => warning.code === "WORKSPACE_PROFILE_SOUL_MISSING")).toBe(true);
     expect(payload.warnings.some((warning: { code?: string }) => warning.code === "WORKSPACE_PROFILE_ORG_MISSING")).toBe(true);
   });
+
+  it("workspace config 损坏时应告警，不再静默冒充空配置", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const homeRoot = path.join(root, "home");
+    const workspaceRoot = path.join(root, "workspaces");
+    const workspacePath = path.join(workspaceRoot, "family");
+    await fs.mkdir(path.join(homeRoot, ".config", "msgcode"), { recursive: true });
+    await fs.mkdir(path.join(workspacePath, ".msgcode"), { recursive: true });
+    await fs.writeFile(path.join(workspacePath, ".msgcode", "config.json"), "{ bad json", "utf8");
+
+    const { stdout } = await execFileAsync("node", [
+      "--import",
+      "tsx",
+      "src/cli.ts",
+      "appliance",
+      "profile",
+      "--workspace",
+      "family",
+      "--json",
+    ], {
+      cwd: "/Users/admin/GitProjects/msgcode",
+      env: {
+        ...process.env,
+        HOME: homeRoot,
+        WORKSPACE_ROOT: workspaceRoot,
+      },
+    });
+
+    const payload = JSON.parse(stdout);
+    expect(payload.exitCode).toBe(0);
+    expect(payload.status).toBe("warning");
+    expect(payload.data.profile.name).toBe("");
+    expect(payload.warnings.some((warning: { code?: string }) => warning.code === "WORKSPACE_PROFILE_CONFIG_READ_FAILED")).toBe(true);
+  });
 });

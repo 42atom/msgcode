@@ -2,7 +2,12 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Diagnostic } from "../memory/types.js";
-import { getMemoryInjectConfig, loadWorkspaceConfig } from "../config/workspace.js";
+import {
+  getMemoryInjectConfig,
+  loadWorkspaceConfig,
+  readWorkspaceConfigStrict,
+  WorkspaceConfigMutationError,
+} from "../config/workspace.js";
 
 export interface WorkspaceProfileSurfaceData {
   workspacePath: string;
@@ -35,7 +40,21 @@ export async function readWorkspaceProfileSurface(workspacePath: string): Promis
   const soulPath = path.join(workspacePath, ".msgcode", "SOUL.md");
   const orgPath = path.join(workspacePath, ".msgcode", "ORG.md");
 
-  const config = await loadWorkspaceConfig(workspacePath);
+  let config = await loadWorkspaceConfig(workspacePath);
+  try {
+    config = await readWorkspaceConfigStrict(workspacePath);
+  } catch (error) {
+    if (error instanceof WorkspaceConfigMutationError) {
+      warnings.push({
+        code: "WORKSPACE_PROFILE_CONFIG_READ_FAILED",
+        message: "workspace config.json 读取失败，已回落空配置",
+        hint: "检查 .msgcode/config.json 是否是合法 JSON，避免下次保存时覆盖坏文件",
+        details: { configPath, error: error.message },
+      });
+    } else {
+      throw error;
+    }
+  }
   const memory = await getMemoryInjectConfig(workspacePath);
   const profileName = normalizeCell(config["profile.name"]);
   if (!profileName) {
