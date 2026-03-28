@@ -894,6 +894,9 @@ describe("Tool Bus", () => {
   });
 
   describe("Scenario E5: 飞书工具预览下沉", () => {
+    const originalAppId = process.env.FEISHU_APP_ID;
+    const originalAppSecret = process.env.FEISHU_APP_SECRET;
+
     beforeEach(() => {
       const configDir = join(tempWorkspace, ".msgcode");
       mkdirSync(configDir, { recursive: true });
@@ -901,9 +904,22 @@ describe("Tool Bus", () => {
         "tooling.mode": "autonomous",
         "tooling.allow": ["feishu_send_file", "feishu_list_members", "feishu_reply_message", "feishu_react_message"],
         "tooling.require_confirm": [],
-        "feishu.appId": "workspace-app-id",
-        "feishu.appSecret": "workspace-app-secret",
       }));
+      process.env.FEISHU_APP_ID = "env-app-id";
+      process.env.FEISHU_APP_SECRET = "env-app-secret";
+    });
+
+    afterEach(() => {
+      if (originalAppId === undefined) {
+        delete process.env.FEISHU_APP_ID;
+      } else {
+        process.env.FEISHU_APP_ID = originalAppId;
+      }
+      if (originalAppSecret === undefined) {
+        delete process.env.FEISHU_APP_SECRET;
+      } else {
+        process.env.FEISHU_APP_SECRET = originalAppSecret;
+      }
     });
 
     test("feishu_list_members / reply / react 应返回执行层 previewText", async () => {

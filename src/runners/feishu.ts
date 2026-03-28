@@ -8,6 +8,7 @@
  */
 
 import { loadWorkspaceConfig, type WorkspaceConfig } from "../config/workspace.js";
+import { readFeishuEnvConfig } from "../config/feishu-env.js";
 import { feishuSendFile, type FeishuSendFileResult } from "../tools/feishu-send.js";
 import { feishuListMembers, type FeishuListMembersResult } from "../tools/feishu-list-members.js";
 import { feishuListRecentMessages, type FeishuListRecentMessagesResult } from "../tools/feishu-list-recent-messages.js";
@@ -29,23 +30,16 @@ interface ResolvedFeishuConfig {
 
 async function resolveFeishuConfig(workspacePath: string): Promise<ResolvedFeishuConfig> {
   const workspaceConfig = await loadWorkspaceConfig(workspacePath);
+  const envConfig = readFeishuEnvConfig(["feishu"]);
 
-  let appId = process.env.FEISHU_APP_ID?.trim();
-  let appSecret = process.env.FEISHU_APP_SECRET?.trim();
-
-  if (!appId || !appSecret) {
-    appId = (workspaceConfig["feishu.appId"] as string | undefined)?.trim();
-    appSecret = (workspaceConfig["feishu.appSecret"] as string | undefined)?.trim();
-  }
-
-  if (!appId || !appSecret) {
-    throw new Error("飞书配置未找到：请设置环境变量 FEISHU_APP_ID/FEISHU_APP_SECRET 或 workspace config 中的 feishu.appId/feishu.appSecret");
+  if (!envConfig) {
+    throw new Error("飞书配置未找到：请设置环境变量 FEISHU_APP_ID/FEISHU_APP_SECRET");
   }
 
   return {
     workspaceConfig,
-    appId,
-    appSecret,
+    appId: envConfig.appId,
+    appSecret: envConfig.appSecret,
   };
 }
 

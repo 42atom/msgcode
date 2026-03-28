@@ -29,14 +29,12 @@ describe("P6: feishu message actions", () => {
         "tooling.mode": "autonomous",
         "tooling.allow": ["feishu_reply_message", "feishu_react_message"],
         "tooling.require_confirm": [],
-        "feishu.appId": "workspace-app-id",
-        "feishu.appSecret": "workspace-app-secret",
       }),
       "utf-8"
     );
 
-    delete process.env.FEISHU_APP_ID;
-    delete process.env.FEISHU_APP_SECRET;
+    process.env.FEISHU_APP_ID = "env-app-id";
+    process.env.FEISHU_APP_SECRET = "env-app-secret";
   });
 
   afterEach(() => {

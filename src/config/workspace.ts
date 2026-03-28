@@ -201,21 +201,6 @@ export interface WorkspaceConfig {
    */
   "tooling.fs_scope"?: FsScope;
 
-  // ==================== 飞书配置 ====================
-  /**
-   * 飞书 App ID
-   */
-  "feishu.appId"?: string;
-
-  /**
-   * 飞书 App Secret
-   */
-  "feishu.appSecret"?: string;
-
-  /**
-   * 飞书 Encrypt Key（可选）
-   */
-  "feishu.encryptKey"?: string;
 }
 
 /**
@@ -297,9 +282,6 @@ export const DEFAULT_WORKSPACE_CONFIG: Required<WorkspaceConfig> = {
   "tooling.allow": ["tts", "asr", "vision", "bash", "browser", "read_file", "write_file", "edit_file", "help_docs", "feishu_list_members", "feishu_list_recent_messages", "feishu_reply_message", "feishu_react_message", "feishu_send_file", ...GHOST_TOOL_NAMES], // 默认对当前已实现正式工具全开；legacy desktop 仍不恢复，未实现 mem 仍不默认暴露
   "tooling.require_confirm": [], // 默认不要求确认
   "tooling.fs_scope": "unrestricted", // 当前默认 unrestricted，避免扩大变更面
-  "feishu.appId": "", // 飞书 App ID（默认空，需要用户配置）
-  "feishu.appSecret": "", // 飞书 App Secret（默认空，需要用户配置）
-  "feishu.encryptKey": "", // 飞书 Encrypt Key（默认空，可选）
 };
 
 /**

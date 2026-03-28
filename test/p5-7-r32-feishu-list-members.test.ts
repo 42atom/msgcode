@@ -30,14 +30,12 @@ describe("P5.7-R32: feishu_list_members", () => {
         "tooling.mode": "autonomous",
         "tooling.allow": ["feishu_list_members"],
         "tooling.require_confirm": [],
-        "feishu.appId": "workspace-app-id",
-        "feishu.appSecret": "workspace-app-secret",
       }),
       "utf-8"
     );
 
-    delete process.env.FEISHU_APP_ID;
-    delete process.env.FEISHU_APP_SECRET;
+    process.env.FEISHU_APP_ID = "env-app-id";
+    process.env.FEISHU_APP_SECRET = "env-app-secret";
   });
 
   afterEach(() => {
