@@ -1,3 +1,5 @@
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+
 function parseCsv(value: string | undefined): string[] {
   if (!value) return [];
   return value
@@ -29,6 +31,7 @@ export interface OwnerEnvConfig {
 }
 
 export function readOwnerEnvConfig(options?: { isTest?: boolean }): OwnerEnvConfig {
+  ensureEnvBootstrapped();
   const isTest = !!options?.isTest;
   if (isTest) {
     return {

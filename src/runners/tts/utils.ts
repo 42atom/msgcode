@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
+import { getMsgcodeConfigDir } from "../../config/config-root.js";
 
 export async function resolveRefAudioToWav(refAudioPath: string, timeoutMs: number): Promise<string | null> {
   const p = (refAudioPath || "").trim();
@@ -19,9 +20,7 @@ export async function resolveRefAudioToWav(refAudioPath: string, timeoutMs: numb
 
   // iMessage 保存的参考音频可能是 m4a/caf 等；统一转成 wav（缓存）
   const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
-  const cacheRoot = process.env.MSGCODE_CONFIG_DIR
-    ? join(process.env.MSGCODE_CONFIG_DIR, "cache", "tts_ref")
-    : (process.env.HOME ? join(process.env.HOME, ".config", "msgcode", "cache", "tts_ref") : null);
+  const cacheRoot = join(getMsgcodeConfigDir(), "cache", "tts_ref");
   if (!cacheRoot) return null;
   await mkdir(cacheRoot, { recursive: true });
 

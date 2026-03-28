@@ -9,9 +9,9 @@
  */
 
 import fs from "node:fs";
-import os from "node:os";
 import { join } from "node:path";
 import type { CommandHandlerOptions, CommandResult } from "./cmd-types.js";
+import { getMsgcodeConfigDir, getMsgcodeEnvPath } from "../config/config-root.js";
 import {
   getBackendLane,
   getBranchProvider,
@@ -49,11 +49,11 @@ const DEFAULT_TMUX_CLIENT: TmuxClient = "codex";
 const API_PROVIDER_ENV_KEY = "MSGCODE_API_PROVIDER";
 
 function getConfigDir(): string {
-  return (process.env.MSGCODE_CONFIG_DIR || "").trim() || join(os.homedir(), ".config", "msgcode");
+  return getMsgcodeConfigDir();
 }
 
 function getUserEnvPath(): string {
-  return join(getConfigDir(), ".env");
+  return getMsgcodeEnvPath();
 }
 
 function readEnvLines(filePath: string): string[] {

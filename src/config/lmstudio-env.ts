@@ -1,3 +1,5 @@
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+
 function trimEnv(value: string | undefined): string | undefined {
   const normalized = (value || "").trim();
   return normalized || undefined;
@@ -28,6 +30,9 @@ export interface LmstudioEnvConfig {
 }
 
 export function readLmstudioEnvConfig(env: NodeJS.ProcessEnv = process.env): LmstudioEnvConfig {
+  if (env === process.env) {
+    ensureEnvBootstrapped();
+  }
   return {
     baseUrl: trimEnv(env.LMSTUDIO_BASE_URL),
     model: trimEnv(env.LMSTUDIO_MODEL),

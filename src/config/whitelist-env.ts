@@ -1,3 +1,5 @@
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+
 export interface WhitelistConfig {
   phones: string[];
   emails: string[];
@@ -14,6 +16,7 @@ function parseEmails(value: string | undefined): string[] {
 }
 
 export function readWhitelistEnv(options?: { isTest?: boolean }): WhitelistConfig {
+  ensureEnvBootstrapped();
   const phones = parsePhones(process.env.MY_PHONE);
   const emails = parseEmails(process.env.MY_EMAIL);
 

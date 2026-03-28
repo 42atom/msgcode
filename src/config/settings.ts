@@ -9,15 +9,17 @@
  */
 
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { logger } from "../logger/index.js";
+import { getMsgcodeConfigDir } from "./config-root.js";
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
 
 // P0: 测试/多实例隔离：允许用环境变量覆盖配置目录
 // - 默认：~/.config/msgcode
 // - 覆盖：MSGCODE_CONFIG_DIR=/custom/path
 function getSettingsDirPath(): string {
-    return process.env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
+    ensureEnvBootstrapped();
+    return getMsgcodeConfigDir();
 }
 
 export type SettingsTheme = "system" | "light" | "dark";

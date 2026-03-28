@@ -12,11 +12,11 @@
  */
 
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { getMsgcodeConfigDir } from "../config/config-root.js";
 
 function getConfigDir(): string {
-  return process.env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
+  return getMsgcodeConfigDir();
 }
 
 export function getPidFilePath(name: string): string {

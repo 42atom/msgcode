@@ -13,7 +13,7 @@ import {
   readSettingsStrict,
   type Settings,
 } from "../config/settings.js";
-import { getEnvConfigPathInfo } from "../config.js";
+import { getEnvConfigPathInfo } from "../config/env-bootstrap.js";
 
 export interface SettingsGlobalSurfaceFile<T> {
   path: string;

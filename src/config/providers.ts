@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
+import { getMsgcodeConfigDir } from "./config-root.js";
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
 import { readLmstudioEnvConfig } from "./lmstudio-env.js";
 import { resolveConfiguredLocalBackendId } from "../local-backend/registry.js";
 import { atomicWriteFile } from "../runtime/fs-atomic.js";
@@ -46,15 +47,13 @@ export interface ProviderRegistry {
 
 const PROVIDER_REGISTRY_VERSION = 1;
 
-function getMsgcodeConfigDir(): string {
-  return process.env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
-}
-
 export function getProviderRegistryPath(): string {
+  ensureEnvBootstrapped();
   return path.join(getMsgcodeConfigDir(), "providers.json");
 }
 
 function createDefaultProviderRegistry(): ProviderRegistry {
+  ensureEnvBootstrapped();
   const localBackendId = resolveConfiguredLocalBackendId();
   const lmstudioEnv = readLmstudioEnvConfig();
 

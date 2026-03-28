@@ -11,11 +11,13 @@ async function rmDirSafe(dir: string): Promise<void> {
 
 describe("P7-TK0411: global settings json truth", () => {
   beforeEach(async () => {
+    delete process.env.MSGCODE_ENV_BOOTSTRAPPED;
     process.env.MSGCODE_CONFIG_DIR = TEST_DIR;
     await rmDirSafe(TEST_DIR);
   });
 
   afterEach(async () => {
+    delete process.env.MSGCODE_ENV_BOOTSTRAPPED;
     delete process.env.MSGCODE_CONFIG_DIR;
     await rmDirSafe(TEST_DIR);
   });
@@ -71,5 +73,31 @@ describe("P7-TK0411: global settings json truth", () => {
 
     const persisted = JSON.parse(await fs.readFile(settingsPath, "utf-8"));
     expect(persisted.input.enterToSend).toBe(false);
+  });
+
+  it("readSettings 在未先加载 config.ts 时也应自动注水 .env", async () => {
+    const projectRoot = path.join(TEST_DIR, "project");
+    const redirectedConfigDir = path.join(TEST_DIR, "redirected-config");
+
+    await fs.mkdir(projectRoot, { recursive: true });
+    await fs.writeFile(
+      path.join(projectRoot, ".env"),
+      `MSGCODE_CONFIG_DIR=${redirectedConfigDir}\n`,
+      "utf-8",
+    );
+
+    delete process.env.MSGCODE_CONFIG_DIR;
+    delete process.env.MSGCODE_ENV_BOOTSTRAPPED;
+
+    const previousCwd = process.cwd();
+    process.chdir(projectRoot);
+
+    try {
+      const { getSettingsPath, readSettings } = await import("../src/config/settings.js");
+      await readSettings();
+      expect(getSettingsPath()).toBe(path.join(redirectedConfigDir, "settings.json"));
+    } finally {
+      process.chdir(previousCwd);
+    }
   });
 });

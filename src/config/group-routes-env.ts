@@ -1,3 +1,5 @@
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+
 export interface GroupConfig {
   chatId: string;
   projectDir?: string;
@@ -14,6 +16,7 @@ function parseGroupConfig(value: string): GroupConfig {
 }
 
 export function readGroupRoutesFromEnv(): Map<string, GroupConfig> {
+  ensureEnvBootstrapped();
   const routes = new Map<string, GroupConfig>();
 
   for (const [key, value] of Object.entries(process.env)) {

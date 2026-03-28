@@ -9,75 +9,17 @@
  * 3. 环境变量（系统环境，兜底）
  */
 
-import dotenv from "dotenv";
-import fs from "node:fs";
-import path from "node:path";
-import os from "node:os";
-import { logger } from "./logger/index.js";
 import { readFeishuEnvConfig } from "./config/feishu-env.js";
+import { ensureEnvBootstrapped } from "./config/env-bootstrap.js";
 import { readGroupRoutesFromEnv, type GroupConfig } from "./config/group-routes-env.js";
 import { readLmstudioEnvConfig } from "./config/lmstudio-env.js";
 import { readOwnerEnvConfig } from "./config/owner-env.js";
 import { isIdentifierWhitelisted, readWhitelistEnv, type WhitelistConfig } from "./config/whitelist-env.js";
-import { DEFAULT_WORKSPACE_DIRNAME, getDefaultWorkspaceRootPath } from "./config/workspace-root.js";
+import { DEFAULT_WORKSPACE_DIRNAME, getWorkspaceRootFromEnvOrDefault } from "./config/workspace-root.js";
 import { parseRuntimeTransports, type RuntimeTransport } from "./config/transports.js";
 
 export type { GroupConfig } from "./config/group-routes-env.js";
 export type { WhitelistConfig } from "./config/whitelist-env.js";
-
-/**
- * 获取配置文件路径
- *
- * 优先级：用户配置目录 → 项目根目录
- */
-export interface EnvConfigPathInfo {
-    path: string;
-    exists: boolean;
-    source: "user" | "project" | "missing-user";
-}
-
-export function getEnvConfigPathInfo(): EnvConfigPathInfo {
-    // 用户配置目录：优先尊重 MSGCODE_CONFIG_DIR，避免 settings/providers/env 三份真相分叉
-    const configDir = process.env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
-    const userConfig = path.join(configDir, ".env");
-
-    // 项目配置：项目根目录/.env
-    const projectConfig = path.join(process.cwd(), ".env");
-
-    if (fs.existsSync(userConfig)) {
-        return {
-            path: userConfig,
-            exists: true,
-            source: "user",
-        };
-    }
-
-    if (fs.existsSync(projectConfig)) {
-        return {
-            path: projectConfig,
-            exists: true,
-            source: "project",
-        };
-    }
-
-    return {
-        path: userConfig,
-        exists: false,
-        source: "missing-user",
-    };
-}
-
-function getConfigPath(): string {
-    const resolved = getEnvConfigPathInfo();
-    if (resolved.source === "project") {
-        logger.warn("使用项目配置文件，建议迁移到 ~/.config/msgcode/.env");
-    }
-    return resolved.path;
-}
-
-// 加载 .env（使用优先级路径）
-const configPath = getConfigPath();
-dotenv.config({ path: configPath });
 
 /**
  * 完整配置
@@ -166,6 +108,7 @@ function parseDefaultWorkspaceDir(): string {
  * 加载配置
  */
 export function loadConfig(): Config {
+    ensureEnvBootstrapped();
     const isTest = process.env.NODE_ENV === "test";
 
     const transports = parseRuntimeTransports();
@@ -203,7 +146,7 @@ export function loadConfig(): Config {
         groupRoutes,
         logLevel: (process.env.LOG_LEVEL as Config["logLevel"]) || "info",
         // E08: 工作空间根目录配置
-        workspaceRoot: process.env.WORKSPACE_ROOT || getDefaultWorkspaceRootPath(),
+        workspaceRoot: getWorkspaceRootFromEnvOrDefault(),
         defaultWorkspaceDir: parseDefaultWorkspaceDir(),
         lmstudioBaseUrl: lmstudioEnv.baseUrl,
         lmstudioModel: lmstudioEnv.model,

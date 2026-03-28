@@ -13,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { getMsgcodeConfigDir, getMsgcodeLogDir } from "../config/config-root.js";
 import { resolveRuntimeEntry } from "./runtime-entry.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,11 +65,11 @@ export function isLaunchdSupported(platform: NodeJS.Platform = process.platform)
 }
 
 export function resolveMsgcodeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  return env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
+  return getMsgcodeConfigDir(env);
 }
 
 export function resolveMsgcodeLogDir(env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(resolveMsgcodeConfigDir(env), "log");
+  return getMsgcodeLogDir(env);
 }
 
 export function resolveLaunchAgentLabel(): string {

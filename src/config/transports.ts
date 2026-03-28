@@ -1,3 +1,5 @@
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+
 export type RuntimeTransport = "feishu";
 
 export function resolveDefaultTransports(env: NodeJS.ProcessEnv = process.env): RuntimeTransport[] {
@@ -6,6 +8,9 @@ export function resolveDefaultTransports(env: NodeJS.ProcessEnv = process.env): 
 }
 
 export function parseRuntimeTransports(env: NodeJS.ProcessEnv = process.env): RuntimeTransport[] {
+  if (env === process.env) {
+    ensureEnvBootstrapped();
+  }
   const raw = (env.MSGCODE_TRANSPORTS || "").trim();
   if (!raw) {
     return resolveDefaultTransports(env);

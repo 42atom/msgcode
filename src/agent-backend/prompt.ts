@@ -15,6 +15,7 @@ import * as fsPromises from "node:fs/promises";
 import * as os from "node:os";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.js";
+import { getMsgcodeConfigDir } from "../config/config-root.js";
 import { logger } from "../logger/index.js";
 import { MODEL_ALIAS_SET } from "./config.js";
 import type { ConflictMode } from "../config/workspace.js";
@@ -180,7 +181,7 @@ export async function loadSystemPromptFromFile(filePath?: string): Promise<strin
  */
 function injectRuntimePaths(content: string): string {
     // 复用配置目录主链 (与 src/runtime/singleton.ts 一致)
-    const configDir = process.env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
+    const configDir = getMsgcodeConfigDir();
     const skillsDir = path.join(configDir, "skills");
 
     return content

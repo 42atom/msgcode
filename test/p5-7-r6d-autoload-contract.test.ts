@@ -13,13 +13,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 describe("P5.7-R6d: autoload contract", () => {
-  it("CLI 入口应包含 bootstrapEnvForCli 且加载用户配置 .env", () => {
+  it("CLI 入口应显式调用统一的环境注水主链", () => {
     const code = fs.readFileSync(path.join(process.cwd(), "src", "cli.ts"), "utf-8");
 
-    expect(code).toContain("function bootstrapEnvForCli()");
-    expect(code).toContain('const userConfig = path.join(os.homedir(), ".config/msgcode/.env")');
-    expect(code).toContain("dotenv.config({ path: userConfig, override: false });");
-    expect(code).toContain("bootstrapEnvForCli();");
+    expect(code).toContain('import { ensureEnvBootstrapped } from "./config/env-bootstrap.js"');
+    expect(code).toContain("ensureEnvBootstrapped();");
   });
 
   it("LM Studio 模型解析应包含目录存在检查并优先默认模型", () => {
@@ -30,4 +28,3 @@ describe("P5.7-R6d: autoload contract", () => {
     expect(code).toContain("LMSTUDIO_DEFAULT_CHAT_MODEL");
   });
 });
-

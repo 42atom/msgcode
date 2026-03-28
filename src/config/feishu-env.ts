@@ -1,4 +1,5 @@
 import type { RuntimeTransport } from "./transports.js";
+import { ensureEnvBootstrapped } from "./env-bootstrap.js";
 
 export interface FeishuEnvConfig {
   appId: string;
@@ -11,6 +12,7 @@ export function getFeishuEnvStatus(): {
   appIdSet: boolean;
   appSecretSet: boolean;
 } {
+  ensureEnvBootstrapped();
   return {
     appIdSet: !!(process.env.FEISHU_APP_ID || "").trim(),
     appSecretSet: !!(process.env.FEISHU_APP_SECRET || "").trim(),
@@ -20,6 +22,7 @@ export function getFeishuEnvStatus(): {
 export function readFeishuEnvConfig(
   transports: RuntimeTransport[],
 ): FeishuEnvConfig | undefined {
+  ensureEnvBootstrapped();
   if (!transports.includes("feishu")) {
     return undefined;
   }

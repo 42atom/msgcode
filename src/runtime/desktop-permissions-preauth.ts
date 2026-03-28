@@ -16,6 +16,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { existsSync } from "node:fs";
+import { getMsgcodeConfigDir } from "../config/config-root.js";
 import { logger } from "../logger/index.js";
 import { resolveLaunchAgentPlistPath } from "./launchd.js";
 
@@ -32,7 +33,7 @@ function shouldRun(): boolean {
 }
 
 function markerPath(): string {
-  const configDir = process.env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
+  const configDir = getMsgcodeConfigDir();
   return path.join(configDir, FLAGS_DIR, MARKER_FILE);
 }
 
@@ -109,4 +110,3 @@ export async function maybeRequestDesktopPermissionsPreauth(): Promise<void> {
     daemonSupervisor: process.env.MSGCODE_DAEMON_SUPERVISOR ?? "",
   });
 }
-
