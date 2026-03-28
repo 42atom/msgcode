@@ -23,6 +23,7 @@ import { join } from "node:path";
 import type { ToolName, ToolingMode } from "../tools/types.js";
 import { GHOST_TOOL_NAMES } from "../runners/ghost-mcp-contract.js";
 import { atomicWriteFile } from "../runtime/fs-atomic.js";
+import { resolveConfiguredLocalBackendId } from "../local-backend/registry.js";
 
 type LegacyAgentProviderAlias = "lmstudio" | "llama" | "claude";
 type StoredAgentProvider = AgentProvider | LegacyAgentProviderAlias;
@@ -82,6 +83,18 @@ export interface WorkspaceConfig {
   "model.api.tts"?: string;
   /** api 分支 embedding 模型覆盖 */
   "model.api.embedding"?: string;
+
+  /**
+   * local 分支当前绑定的 provider id
+   * 第一版只记录 provider registry 的选择结果，不替代现有 runtime lane 判定
+   */
+  "provider.local"?: string;
+
+  /**
+   * api 分支当前绑定的 provider id
+   * 第一版兼容旧 agent.provider 读面，逐步收口到这个字段
+   */
+  "provider.api"?: string;
 
   // ==================== P5.6.14-R1: 运行形态配置 ====================
   /**
@@ -261,6 +274,8 @@ export const DEFAULT_WORKSPACE_CONFIG: Required<WorkspaceConfig> = {
   "model.api.vision": "",
   "model.api.tts": "",
   "model.api.embedding": "",
+  "provider.local": "",
+  "provider.api": "",
   "policy.mode": "egress-allowed", // 默认允许外联（远程场景避免被门禁卡住；高敏 workspace 可手动切回 local-only）
   "runtime.kind": "agent", // P5.6.14-R1: 默认 agent 形态
   "runtime.current_transport": "feishu",
@@ -465,6 +480,47 @@ function normalizeStoredAgentProvider(
   return "agent-backend";
 }
 
+function normalizeStoredProviderValue(raw: string | undefined): string | undefined {
+  const normalized = (raw || "").trim();
+  return normalized || undefined;
+}
+
+type StoredProviderConfigKey = "provider.local" | "provider.api";
+
+function getStoredProviderConfigKey(lane: ModelLane): StoredProviderConfigKey {
+  return `provider.${lane}` as StoredProviderConfigKey;
+}
+
+function resolveConfiguredApiProviderId(): string | undefined {
+  const explicitApiProvider = normalizeStoredProviderValue(
+    (process.env.MSGCODE_API_PROVIDER || "").trim().toLowerCase(),
+  );
+  if (explicitApiProvider) {
+    return explicitApiProvider;
+  }
+
+  const legacyAgentBackend = normalizeStoredProviderValue(
+    (process.env.AGENT_BACKEND || "").trim().toLowerCase(),
+  );
+  if (
+    legacyAgentBackend &&
+    legacyAgentBackend !== "agent-backend" &&
+    legacyAgentBackend !== "lmstudio" &&
+    legacyAgentBackend !== "omlx"
+  ) {
+    return legacyAgentBackend;
+  }
+
+  return undefined;
+}
+
+function getProviderBindingPatch(provider: AgentProvider): Partial<WorkspaceConfig> {
+  if (provider === "agent-backend") {
+    return { "provider.local": resolveConfiguredLocalBackendId() };
+  }
+  return { "provider.api": provider };
+}
+
 /**
  * 获取运行形态
  * P5.6.14-R1: 优先读新字段，无新字段时从 runner.default 映射
@@ -559,7 +615,10 @@ export async function setAgentProvider(
   projectDir: string,
   provider: AgentProvider
 ): Promise<void> {
-  await saveWorkspaceConfig(projectDir, { "agent.provider": provider });
+  await saveWorkspaceConfig(projectDir, {
+    "agent.provider": provider,
+    ...getProviderBindingPatch(provider),
+  });
 }
 
 /**
@@ -694,6 +753,7 @@ export async function setDefaultRunner(
 
   if (provider) {
     configToSave["agent.provider"] = provider;
+    Object.assign(configToSave, getProviderBindingPatch(provider));
   }
   if (client) {
     configToSave["tmux.client"] = client;
@@ -867,6 +927,52 @@ export async function getBackendLane(projectDir: string): Promise<BackendLane> {
     return "tmux";
   }
   return resolveActiveAgentLaneFromEnv();
+}
+
+export async function getBranchProvider(
+  projectDir: string,
+  lane: ModelLane,
+): Promise<string | undefined> {
+  const workspaceConfig = await loadWorkspaceConfig(projectDir);
+  const storedProvider = normalizeStoredProviderValue(
+    workspaceConfig[getStoredProviderConfigKey(lane)],
+  );
+  if (storedProvider) {
+    return storedProvider;
+  }
+
+  if (lane === "local") {
+    return resolveConfiguredLocalBackendId();
+  }
+
+  const legacyProvider = normalizeStoredAgentProvider(
+    workspaceConfig["agent.provider"] ?? mapRunnerToKindProviderClient(workspaceConfig["runner.default"]).provider,
+  );
+  if (legacyProvider && legacyProvider !== "agent-backend") {
+    return legacyProvider;
+  }
+
+  return resolveConfiguredApiProviderId();
+}
+
+export async function setBranchProvider(
+  projectDir: string,
+  lane: ModelLane,
+  providerId: string,
+): Promise<void> {
+  await saveWorkspaceConfig(projectDir, {
+    [getStoredProviderConfigKey(lane)]: providerId.trim(),
+  } as Partial<WorkspaceConfig>);
+}
+
+export async function getCurrentLaneProvider(
+  projectDir: string,
+): Promise<string | undefined> {
+  const lane = await getBackendLane(projectDir);
+  if (lane === "tmux") {
+    return undefined;
+  }
+  return getBranchProvider(projectDir, lane);
 }
 
 /**
