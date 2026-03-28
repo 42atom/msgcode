@@ -1,0 +1,125 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { patchSettings } from "../src/config/settings.js";
+import { readSettingsGlobalSurface } from "../src/runtime/settings-global-surface.js";
+import { writeProviderRegistry, type ProviderRegistry } from "../src/config/providers.js";
+
+const execFileAsync = promisify(execFile);
+
+async function makeTempRoot(): Promise<string> {
+  return fs.mkdtemp(path.join(os.tmpdir(), "msgcode-settings-surface-"));
+}
+
+describe("P7-TK0412: settings truth access baseline", () => {
+  const tempRoots: string[] = [];
+  const originalConfigDir = process.env.MSGCODE_CONFIG_DIR;
+  const originalCwd = process.cwd();
+
+  afterEach(async () => {
+    process.env.MSGCODE_CONFIG_DIR = originalConfigDir;
+    process.chdir(originalCwd);
+    await Promise.all(tempRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
+  });
+
+  it("缺全局文件时仍返回稳定读面与具体路径", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const configDir = path.join(root, "config");
+    await fs.mkdir(configDir, { recursive: true });
+
+    process.env.MSGCODE_CONFIG_DIR = configDir;
+    process.chdir(root);
+
+    const { data, warnings } = await readSettingsGlobalSurface();
+
+    expect(data.configDir).toBe(configDir);
+    expect(data.env.path).toBe(path.join(configDir, ".env"));
+    expect(data.env.exists).toBe(false);
+    expect(data.env.source).toBe("missing-user");
+    expect(data.settings.path).toBe(path.join(configDir, "settings.json"));
+    expect(data.settings.exists).toBe(false);
+    expect(data.settings.source).toBe("default");
+    expect(data.settings.data.appearance.theme).toBe("system");
+    expect(data.providers.path).toBe(path.join(configDir, "providers.json"));
+    expect(data.providers.exists).toBe(false);
+    expect(data.providers.source).toBe("default");
+    expect(data.providers.data.providers.openai?.kind).toBe("api");
+    expect(warnings.some((warning) => warning.code === "SETTINGS_GLOBAL_ENV_MISSING")).toBe(true);
+  });
+
+  it("appliance settings-global 应通过同一读面返回 settings 与 providers 真相", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const configDir = path.join(root, "config");
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(path.join(configDir, ".env"), "OPENAI_API_KEY=test-key\n", "utf8");
+
+    process.env.MSGCODE_CONFIG_DIR = configDir;
+    process.chdir(root);
+
+    await patchSettings({
+      appearance: {
+        theme: "dark",
+      },
+      notifications: {
+        soundEnabled: false,
+      },
+    });
+
+    const registry: ProviderRegistry = {
+      version: 1,
+      updatedAtMs: 0,
+      providers: {
+        openai: {
+          id: "openai",
+          label: "OpenAI",
+          kind: "api",
+          driver: "openai",
+          enabled: true,
+          baseUrl: "https://api.openai.com",
+          apiKeyRef: "env:OPENAI_API_KEY",
+          models: {
+            "gpt-5.4": {
+              id: "gpt-5.4",
+              label: "GPT-5.4",
+              enabled: true,
+              discovered: false,
+            },
+          },
+        },
+      },
+    };
+    await writeProviderRegistry(registry);
+
+    const { stdout } = await execFileAsync("node", [
+      "--import",
+      "tsx",
+      "/Users/admin/GitProjects/msgcode/src/cli.ts",
+      "appliance",
+      "settings-global",
+      "--json",
+    ], {
+      cwd: "/Users/admin/GitProjects/msgcode",
+      env: {
+        ...process.env,
+        MSGCODE_CONFIG_DIR: configDir,
+      },
+    });
+
+    const payload = JSON.parse(stdout);
+    expect(payload.command).toBe("msgcode appliance settings-global");
+    expect(payload.exitCode).toBe(0);
+    expect(payload.data.configDir).toBe(configDir);
+    expect(payload.data.env.path).toBe(path.join(configDir, ".env"));
+    expect(payload.data.env.source).toBe("user");
+    expect(payload.data.settings.path).toBe(path.join(configDir, "settings.json"));
+    expect(payload.data.settings.data.appearance.theme).toBe("dark");
+    expect(payload.data.settings.data.notifications.soundEnabled).toBe(false);
+    expect(payload.data.providers.path).toBe(path.join(configDir, "providers.json"));
+    expect(payload.data.providers.data.providers.openai.models["gpt-5.4"].label).toBe("GPT-5.4");
+  });
+});

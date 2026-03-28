@@ -21,26 +21,49 @@ import { parseRuntimeTransports, type RuntimeTransport } from "./config/transpor
  *
  * 优先级：用户配置目录 → 项目根目录
  */
-function getConfigPath(): string {
-    // 用户配置目录：~/.config/msgcode/.env
-    const userConfig = path.join(os.homedir(), ".config/msgcode/.env");
+export interface EnvConfigPathInfo {
+    path: string;
+    exists: boolean;
+    source: "user" | "project" | "missing-user";
+}
+
+export function getEnvConfigPathInfo(): EnvConfigPathInfo {
+    // 用户配置目录：优先尊重 MSGCODE_CONFIG_DIR，避免 settings/providers/env 三份真相分叉
+    const configDir = process.env.MSGCODE_CONFIG_DIR ?? path.join(os.homedir(), ".config", "msgcode");
+    const userConfig = path.join(configDir, ".env");
 
     // 项目配置：项目根目录/.env
     const projectConfig = path.join(process.cwd(), ".env");
 
-    // 优先使用用户配置
     if (fs.existsSync(userConfig)) {
-        return userConfig;
+        return {
+            path: userConfig,
+            exists: true,
+            source: "user",
+        };
     }
 
-    // 回退到项目配置
     if (fs.existsSync(projectConfig)) {
-        logger.warn("使用项目配置文件，建议迁移到 ~/.config/msgcode/.env");
-        return projectConfig;
+        return {
+            path: projectConfig,
+            exists: true,
+            source: "project",
+        };
     }
 
-    // 都不存在，返回用户配置路径（让 dotenv 报错，更清晰）
-    return userConfig;
+    return {
+        path: userConfig,
+        exists: false,
+        source: "missing-user",
+    };
+}
+
+function getConfigPath(): string {
+    const resolved = getEnvConfigPathInfo();
+    if (resolved.source === "project") {
+        logger.warn("使用项目配置文件，建议迁移到 ~/.config/msgcode/.env");
+    }
+    return resolved.path;
 }
 
 // 加载 .env（使用优先级路径）

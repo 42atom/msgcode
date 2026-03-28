@@ -18,6 +18,10 @@ import {
   type WorkspaceSharedSurfaceData,
 } from "../runtime/workspace-shared-surface.js";
 import {
+  readSettingsGlobalSurface,
+  type SettingsGlobalSurfaceData,
+} from "../runtime/settings-global-surface.js";
+import {
   readWorkspaceThreadDetailSurface,
   readWorkspaceThreadSurface,
   type WorkspaceThreadDetailSurfaceData,
@@ -138,6 +142,28 @@ async function readSitesRegistry(workspacePath: string): Promise<{ sites: Applia
 }
 
 export function registerApplianceSurfaceCommands(cmd: Command): void {
+  cmd
+    .command("settings-global")
+    .description("输出全局 settings/provider 真相读面 JSON")
+    .option("--json", "JSON 格式输出")
+    .action(async (_options: { json?: boolean }) => {
+      const startTime = Date.now();
+      const errors: Diagnostic[] = [];
+      const { data, warnings } = await readSettingsGlobalSurface();
+      const status: CommandStatus = warnings.length > 0 ? "warning" : "pass";
+      const envelope: Envelope<SettingsGlobalSurfaceData> = createEnvelope(
+        "msgcode appliance settings-global",
+        startTime,
+        status,
+        data,
+        warnings,
+        errors,
+      );
+      envelope.exitCode = 0;
+      console.log(JSON.stringify(envelope, null, 2));
+      process.exit(0);
+    });
+
   cmd
     .command("hall")
     .description("输出 Electron/壳可直接消费的门厅 JSON")

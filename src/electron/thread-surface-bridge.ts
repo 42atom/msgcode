@@ -1,4 +1,5 @@
 export type ThreadSurfaceCommand =
+  | "settings"
   | "workspace-tree"
   | "thread"
   | "shared"
@@ -27,8 +28,8 @@ export interface ThreadUpdateEvent {
   threadId: string;
 }
 
-export interface ThreadSurfaceWorkspaceTreeRequest {
-  command: "workspace-tree";
+export interface ThreadSurfaceGlobalRequest {
+  command: "settings" | "workspace-tree";
 }
 
 export interface ThreadSurfaceThreadRequest {
@@ -43,7 +44,7 @@ export interface ThreadSurfaceWorkspaceRequest {
 }
 
 export type ThreadSurfaceRunCommandRequest =
-  | ThreadSurfaceWorkspaceTreeRequest
+  | ThreadSurfaceGlobalRequest
   | ThreadSurfaceThreadRequest
   | ThreadSurfaceWorkspaceRequest;
 
@@ -72,46 +73,47 @@ export interface IpcSubscribeLike {
 }
 
 export function buildThreadSurfaceCliArgs(request: ThreadSurfaceRunCommandRequest): string[] {
-  if (request.command === "workspace-tree") {
-    return ["appliance", "workspace-tree", "--json"];
-  }
+  switch (request.command) {
+    case "settings":
+      return ["appliance", "settings-global", "--json"];
+    case "workspace-tree":
+      return ["appliance", "workspace-tree", "--json"];
+    case "thread": {
+      const workspace = request.workspace.trim();
+      if (!workspace) {
+        throw new Error(`Thread surface bridge requires workspace for ${request.command} command`);
+      }
+      const threadId = request.threadId.trim();
+      if (!threadId) {
+        throw new Error("Thread surface bridge requires threadId for thread command");
+      }
 
-  const workspace = request.workspace.trim();
-  if (!workspace) {
-    throw new Error(`Thread surface bridge requires workspace for ${request.command} command`);
-  }
+      return [
+        "appliance",
+        "thread",
+        "--workspace",
+        workspace,
+        "--thread-id",
+        threadId,
+        "--json",
+      ];
+    }
+    default: {
+      const workspaceRequest = request as ThreadSurfaceWorkspaceRequest;
+      const workspace = workspaceRequest.workspace.trim();
+      if (!workspace) {
+        throw new Error(`Thread surface bridge requires workspace for ${workspaceRequest.command} command`);
+      }
 
-  if (
-    request.command === "shared" ||
-    request.command === "profile" ||
-    request.command === "capabilities" ||
-    request.command === "hall" ||
-    request.command === "neighbor"
-  ) {
-    return [
-      "appliance",
-      request.command,
-      "--workspace",
-      workspace,
-      "--json",
-    ];
+      return [
+        "appliance",
+        workspaceRequest.command,
+        "--workspace",
+        workspace,
+        "--json",
+      ];
+    }
   }
-
-  const threadRequest = request as ThreadSurfaceThreadRequest;
-  const threadId = threadRequest.threadId.trim();
-  if (!threadId) {
-    throw new Error("Thread surface bridge requires threadId for thread command");
-  }
-
-  return [
-    "appliance",
-    "thread",
-    "--workspace",
-    workspace,
-    "--thread-id",
-    threadId,
-    "--json",
-  ];
 }
 
 export function getThreadSurfaceReadChannel(): "msgcode:thread-surface-run-command" {

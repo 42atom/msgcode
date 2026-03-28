@@ -33,6 +33,10 @@ describe("readonly thread surface host bridge slice", () => {
       channel: "msgcode:thread-surface-run-command",
       request: { command: "workspace-tree" },
     });
+    await expect(bridge.runCommand({ command: "settings" })).resolves.toEqual({
+      channel: "msgcode:thread-surface-run-command",
+      request: { command: "settings" },
+    });
     await expect(
       bridge.sendThreadInput({
         workspacePath: "/tmp/family",
@@ -160,6 +164,17 @@ describe("readonly thread surface host bridge slice", () => {
     expect(workspaceTree.command).toBe("/usr/local/bin/node");
     expect(workspaceTree.args.slice(-3)).toEqual(["appliance", "workspace-tree", "--json"]);
     expect(workspaceTree.cwd).toBe("/Users/admin/GitProjects/msgcode");
+
+    const settings = buildThreadSurfaceCliCommand(
+      { command: "settings" },
+      {
+        env: { MSGCODE_CLI_ENTRY: "/tmp/msgcode/dist/cli.js" },
+        nodePath: "/usr/local/bin/node",
+      },
+    );
+    expect(settings.command).toBe("/usr/local/bin/node");
+    expect(settings.args.slice(-3)).toEqual(["appliance", "settings-global", "--json"]);
+    expect(settings.cwd).toBe("/Users/admin/GitProjects/msgcode");
 
     const thread = buildThreadSurfaceCliCommand(
       { command: "thread", workspace: "family", threadId: "thread-1" },
