@@ -9,13 +9,29 @@
  */
 
 import type { ProbeResult, ProbeOptions } from "../types.js";
-import type { WorkspaceConfig } from "../../config/workspace.js";
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 const execAsync = promisify(exec);
+
+function formatCurrentExecution(
+  runtimeKind: "agent" | "tmux",
+  lane: "local" | "api" | "tmux",
+  provider: string | undefined,
+  tmuxClient: "codex" | "claude-code" | "none",
+): string {
+  if (runtimeKind === "tmux" || lane === "tmux") {
+    return `tmux:${tmuxClient === "none" ? "codex" : tmuxClient}`;
+  }
+
+  if (lane === "api") {
+    return `api:${provider ?? "unknown"}`;
+  }
+
+  return `local:${provider ?? "agent-backend"}`;
+}
 
 /**
  * Codex 探针
@@ -73,8 +89,9 @@ export async function probeCodex(options?: ProbeOptions): Promise<ProbeResult> {
 
   // 2. 检查当前 workspace 配置
   let currentMode: "local-only" | "egress-allowed" = "local-only";
-  let currentRunner: NonNullable<WorkspaceConfig["runner.default"]> = "agent-backend";
+  let currentExecution = "local:agent-backend";
   let hasWorkspaceConfig = false;
+  let workspaceConfigError: string | undefined;
 
   // 尝试从第一个活跃路由获取 workspace
   const { getActiveRoutes } = await import("../../routes/store.js");
@@ -90,11 +107,23 @@ export async function probeCodex(options?: ProbeOptions): Promise<ProbeResult> {
       hasWorkspaceConfig = true;
 
       try {
-        const { getPolicyMode, getDefaultRunner } = await import("../../config/workspace.js");
+        const {
+          getBackendLane,
+          getCurrentLaneProvider,
+          getPolicyMode,
+          getRuntimeKind,
+          getTmuxClient,
+          readWorkspaceConfigStrict,
+        } = await import("../../config/workspace.js");
+        await readWorkspaceConfigStrict(projectDir);
         currentMode = await getPolicyMode(projectDir);
-        currentRunner = await getDefaultRunner(projectDir);
-      } catch {
-        // 配置读取失败，使用默认值
+        const runtimeKind = await getRuntimeKind(projectDir);
+        const lane = await getBackendLane(projectDir);
+        const provider = await getCurrentLaneProvider(projectDir);
+        const tmuxClient = await getTmuxClient(projectDir);
+        currentExecution = formatCurrentExecution(runtimeKind, lane, provider, tmuxClient);
+      } catch (error) {
+        workspaceConfigError = error instanceof Error ? error.message : String(error);
       }
     }
   }
@@ -111,7 +140,10 @@ export async function probeCodex(options?: ProbeOptions): Promise<ProbeResult> {
   } else if (!codexLoggedIn) {
     fixHint = "请执行: codex login";
     status = "warning"; // 已安装但未登录是 warning
-  } else if (currentRunner === "codex" && currentMode === "local-only") {
+  } else if (workspaceConfigError) {
+    fixHint = `工作区配置读取失败，请先修复 .msgcode/config.json：${workspaceConfigError}`;
+    status = "warning";
+  } else if (currentExecution === "tmux:codex" && currentMode === "local-only") {
     fixHint = "当前选择了需要外网的执行臂，但策略模式为 local-only。请执行: /policy on （或 /policy egress-allowed）";
     status = "error";
   }
@@ -119,14 +151,15 @@ export async function probeCodex(options?: ProbeOptions): Promise<ProbeResult> {
   return {
     name: "runner/codex",
     status,
-    message: `Codex ${codexInstalled ? "已安装" : "未安装"}${codexVersion ? ` (${codexVersion})` : ""}${codexInstalled ? `, ${codexLoggedIn ? "已登录" : "未登录"}` : ""}, 策略: ${currentMode}, 执行臂: ${currentRunner}`,
+    message: `Codex ${codexInstalled ? "已安装" : "未安装"}${codexVersion ? ` (${codexVersion})` : ""}${codexInstalled ? `, ${codexLoggedIn ? "已登录" : "未登录"}` : ""}, 策略: ${currentMode}, 执行臂: ${currentExecution}`,
     details: {
       installed: codexInstalled,
       version: codexVersion,
       loggedIn: codexLoggedIn,
       loginError,
       policyMode: currentMode,
-      currentRunner,
+      currentExecution,
+      workspaceConfigError,
       hasWorkspaceConfig,
       activeWorkspaces: routes.length,
     },
