@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { config } from "../../config.js";
+import { getFeishuEnvStatus } from "../../config/feishu-env.js";
 import type { ProbeResult, ProbeOptions } from "../types.js";
 
 /**
@@ -34,8 +35,9 @@ export async function probeConfig(options?: ProbeOptions): Promise<ProbeResult> 
 
     // 2. 必需环境变量（已设置但不输出值）
     details.transports = config.transports;
-    details.feishu_app_id_set = !!(process.env.FEISHU_APP_ID || "").trim();
-    details.feishu_app_secret_set = !!(process.env.FEISHU_APP_SECRET || "").trim();
+    const feishuEnvStatus = getFeishuEnvStatus();
+    details.feishu_app_id_set = feishuEnvStatus.appIdSet;
+    details.feishu_app_secret_set = feishuEnvStatus.appSecretSet;
     details.feishu_credentials_ready = !!config.feishu;
     details.whitelist_phones_count = config.whitelist.phones.length;
     details.whitelist_emails_count = config.whitelist.emails.length;

@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { logger } from "./logger/index.js";
+import { readFeishuEnvConfig } from "./config/feishu-env.js";
 import { DEFAULT_WORKSPACE_DIRNAME, getDefaultWorkspaceRootPath } from "./config/workspace-root.js";
 import { parseRuntimeTransports, type RuntimeTransport } from "./config/transports.js";
 
@@ -264,14 +265,9 @@ export function loadConfig(): Config {
         }
     }
 
-    const enableFeishu = transports.includes("feishu");
+    const feishu = readFeishuEnvConfig(transports);
 
-    const feishuAppId = (process.env.FEISHU_APP_ID || "").trim();
-    const feishuAppSecret = (process.env.FEISHU_APP_SECRET || "").trim();
-    const feishuEncryptKey = (process.env.FEISHU_ENCRYPT_KEY || "").trim();
-    const feishuAllowAll = parseBool(process.env.FEISHU_ALLOW_ALL);
-
-    if (!enableFeishu) {
+    if (!transports.includes("feishu")) {
         throw new Error("未启用任何 transport（MSGCODE_TRANSPORTS 为空）");
     }
 
@@ -308,16 +304,7 @@ export function loadConfig(): Config {
                 discord: [],
             }
             : primaryOwnerIds,
-        ...((enableFeishu && feishuAppId && feishuAppSecret)
-            ? {
-                feishu: {
-                    appId: feishuAppId,
-                    appSecret: feishuAppSecret,
-                    encryptKey: feishuEncryptKey || undefined,
-                    allowAll: feishuAllowAll,
-                },
-            }
-            : {}),
+        ...(feishu ? { feishu } : {}),
     };
 }
 
