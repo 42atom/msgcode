@@ -15,6 +15,7 @@ import path from "node:path";
 import os from "node:os";
 import { logger } from "./logger/index.js";
 import { readFeishuEnvConfig } from "./config/feishu-env.js";
+import { readOwnerEnvConfig } from "./config/owner-env.js";
 import { DEFAULT_WORKSPACE_DIRNAME, getDefaultWorkspaceRootPath } from "./config/workspace-root.js";
 import { parseRuntimeTransports, type RuntimeTransport } from "./config/transports.js";
 
@@ -150,18 +151,6 @@ export interface Config {
     };
 }
 
-function parseCsv(value: string | undefined): string[] {
-    if (!value) return [];
-    return value
-        .split(",")
-        .map(s => s.trim())
-        .filter(Boolean);
-}
-
-function parsePrimaryOwnerIdsByChannel(channel: "IMESSAGE" | "FEISHU" | "TELEGRAM" | "DISCORD"): string[] {
-    return parseCsv(process.env[`MSGCODE_PRIMARY_OWNER_${channel}_IDS`]);
-}
-
 function parseBool(value: string | undefined): boolean {
     if (!value) return false;
     return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
@@ -239,14 +228,7 @@ export function loadConfig(): Config {
 
     const phones = parsePhones(process.env.MY_PHONE);
     const emails = parseEmails(process.env.MY_EMAIL);
-    const ownerOnlyInGroup = parseBool(process.env.MSGCODE_OWNER_ONLY_IN_GROUP);
-    const ownerIdentifiers = parseCsv(process.env.MSGCODE_OWNER);
-    const primaryOwnerIds = {
-        imessage: parsePrimaryOwnerIdsByChannel("IMESSAGE"),
-        feishu: parsePrimaryOwnerIdsByChannel("FEISHU"),
-        telegram: parsePrimaryOwnerIdsByChannel("TELEGRAM"),
-        discord: parsePrimaryOwnerIdsByChannel("DISCORD"),
-    };
+    const ownerConfig = readOwnerEnvConfig({ isTest });
     const supervisorEnabled = process.env.SUPERVISOR_ENABLED
         ? parseBool(process.env.SUPERVISOR_ENABLED)
         : !isTest;
@@ -260,7 +242,7 @@ export function loadConfig(): Config {
         if (phones.length === 0 && emails.length === 0) {
             throw new Error("白名单为空 (MY_PHONE / MY_EMAIL)，为安全起见请至少配置一项");
         }
-        if (ownerOnlyInGroup && ownerIdentifiers.length === 0) {
+        if (ownerConfig.ownerOnlyInGroup && ownerConfig.ownerIdentifiers.length === 0) {
             throw new Error("已启用群聊 owner 收口 (MSGCODE_OWNER_ONLY_IN_GROUP=1)，但未配置 MSGCODE_OWNER");
         }
     }
@@ -294,16 +276,9 @@ export function loadConfig(): Config {
             temperature: supervisorTemperature,
             maxTokens: supervisorMaxTokens,
         },
-        ownerOnlyInGroup: isTest ? false : ownerOnlyInGroup,
-        ownerIdentifiers: isTest ? ["test@example.com"] : ownerIdentifiers,
-        primaryOwnerIds: isTest
-            ? {
-                imessage: [],
-                feishu: ["ou_test_primary_owner"],
-                telegram: [],
-                discord: [],
-            }
-            : primaryOwnerIds,
+        ownerOnlyInGroup: ownerConfig.ownerOnlyInGroup,
+        ownerIdentifiers: ownerConfig.ownerIdentifiers,
+        primaryOwnerIds: ownerConfig.primaryOwnerIds,
         ...(feishu ? { feishu } : {}),
     };
 }
