@@ -257,15 +257,15 @@ export type TmuxClient = "codex" | "claude-code";
  * P5.6.8-R4g: 导出供测试使用
  * P5.6.14-R1: 新增 runtime.kind 默认值为 agent
  * P5.6.14-R1b: 使用 AgentProvider/TmuxClient 类型
- * P5.7-R3e: 新增 model.executor/model.responder 默认值
+ * P5.7-R3e: 保留 legacy model.executor/model.responder 供兼容读
  */
 export const DEFAULT_WORKSPACE_CONFIG: Required<WorkspaceConfig> = {
   "profile.name": "",
   "memory.inject.enabled": true, // 测试期默认开启记忆注入
   "memory.inject.topK": 5,
   "memory.inject.maxChars": 2000,
-  "model.executor": "", // P5.7-R3e: 空=继承 agent.provider
-  "model.responder": "", // P5.7-R3e: 空=继承 agent.provider
+  "model.executor": "", // legacy 兼容读：空=未显式覆盖
+  "model.responder": "", // legacy 兼容读：空=未显式覆盖
   "model.local.text": "",
   "model.local.vision": "",
   "model.local.tts": "",
@@ -1069,7 +1069,7 @@ export async function getResponderModel(
 
 /**
  * 设置执行模型
- * P5.7-R3e: 设置工具调用使用的模型
+ * P5.7-R3e: legacy executor 字段只读兼容；新写面只落 lane text 槽位
  *
  * @param projectDir 工作区路径
  * @param model 模型名称（空字符串表示继承 agent.provider）
@@ -1085,13 +1085,12 @@ export async function setExecutorModel(
   const normalized = model.trim();
   await saveWorkspaceConfig(projectDir, {
     [getStoredModelConfigKey(lane, "text")]: normalized,
-    "model.executor": normalized,
   } as Partial<WorkspaceConfig>);
 }
 
 /**
  * 设置响应模型
- * P5.7-R3e: 设置非工具回复使用的模型
+ * P5.7-R3e: legacy responder 字段只读兼容；新写面只落 lane text 槽位
  *
  * @param projectDir 工作区路径
  * @param model 模型名称（空字符串表示继承 agent.provider）
@@ -1107,6 +1106,5 @@ export async function setResponderModel(
   const normalized = model.trim();
   await saveWorkspaceConfig(projectDir, {
     [getStoredModelConfigKey(lane, "text")]: normalized,
-    "model.responder": normalized,
   } as Partial<WorkspaceConfig>);
 }
