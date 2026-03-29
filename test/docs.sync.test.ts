@@ -73,7 +73,9 @@ describe("文档同步检查", () => {
       report.violations.length === 0 &&
       report.aidosMissingSections.length === 0 &&
       report.aidosBrokenLinks.length === 0 &&
-      report.aidosVerbosePromises.length === 0;
+      report.aidosVerbosePromises.length === 0 &&
+      report.protocolIssueDeprecatedStatusFields.length === 0 &&
+      report.protocolPlanDeprecatedStatusFields.length === 0;
 
     expect(docsSyncPassed).toBe(true);
 
@@ -96,6 +98,12 @@ describe("文档同步检查", () => {
       }
       if (report.aidosVerbosePromises.length > 0) {
         issues.push(`AIDOCS 逐字承诺: ${report.aidosVerbosePromises.length} 处`);
+      }
+      if (report.protocolIssueDeprecatedStatusFields.length > 0) {
+        issues.push(`Issue front matter status 旧字段: ${report.protocolIssueDeprecatedStatusFields.length} 处`);
+      }
+      if (report.protocolPlanDeprecatedStatusFields.length > 0) {
+        issues.push(`Plan front matter status 旧字段: ${report.protocolPlanDeprecatedStatusFields.length} 处`);
       }
 
       throw new Error(
@@ -156,5 +164,12 @@ describe("文档同步检查", () => {
     expect(readmeCommands).not.toContain("/binary");
     expect(readmeCommands).not.toContain("/memory");
     expect(readmeCommands).not.toContain("/ops");
+  });
+
+  test("Scenario I: task/plan front matter 不应再出现 status", async () => {
+    const report = await checkDocSync();
+
+    expect(report.protocolIssueDeprecatedStatusFields).toHaveLength(0);
+    expect(report.protocolPlanDeprecatedStatusFields).toHaveLength(0);
   });
 });

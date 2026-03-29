@@ -14,6 +14,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 // ============================================
 // 类型定义
@@ -57,6 +58,10 @@ export interface DocSyncReport {
   protocolIssueMissingSections: string[];
   /** issue 的 plan_doc 显式填写但无效或不存在 */
   protocolIssueInvalidPlanDoc: string[];
+  /** issue front matter 不应再出现 status 字段 */
+  protocolIssueDeprecatedStatusFields: string[];
+  /** plan front matter 不应再出现 status 字段 */
+  protocolPlanDeprecatedStatusFields: string[];
   /** 是否通过检查 */
   passed: boolean;
 }
@@ -122,7 +127,6 @@ const REQUIRED_PROTOCOL_PATHS = [
 const REQUIRED_ISSUE_FIELDS = [
   "id",
   "title",
-  "status",
   "owner",
   "labels",
   "risk",
@@ -607,38 +611,51 @@ function extractYamlList(frontMatter: string, key: string): string[] {
     .map(v => v.replace(/^['"`]/, "").replace(/['"`]$/, ""));
 }
 
+function listTrackedMarkdownFiles(patterns: string[]): string[] {
+  const output = execFileSync("git", ["ls-files", "--", ...patterns], {
+    cwd: process.cwd(),
+    encoding: "utf-8",
+  }).trim();
+  if (!output) return [];
+  return output.split("\n").map(line => line.trim()).filter(Boolean);
+}
+
+function hasFrontMatterStatus(frontMatter: string): boolean {
+  return /^status:\s*/m.test(frontMatter);
+}
+
 function checkIssuePlanTaskLinkage(): {
   protocolIssueMissingFrontMatter: string[];
   protocolIssueMissingFields: string[];
   protocolIssueIdMismatch: string[];
   protocolIssueMissingSections: string[];
   protocolIssueInvalidPlanDoc: string[];
+  protocolIssueDeprecatedStatusFields: string[];
 } {
   const protocolIssueMissingFrontMatter: string[] = [];
   const protocolIssueMissingFields: string[] = [];
   const protocolIssueIdMismatch: string[] = [];
   const protocolIssueMissingSections: string[] = [];
   const protocolIssueInvalidPlanDoc: string[] = [];
+  const protocolIssueDeprecatedStatusFields: string[] = [];
 
-  const issuesDir = path.join(process.cwd(), "issues");
-  if (!fs.existsSync(issuesDir)) {
+  const trackedIssues = listTrackedMarkdownFiles(["issues/*.md"]);
+  if (trackedIssues.length === 0) {
     return {
       protocolIssueMissingFrontMatter,
       protocolIssueMissingFields,
       protocolIssueIdMismatch,
       protocolIssueMissingSections,
       protocolIssueInvalidPlanDoc,
+      protocolIssueDeprecatedStatusFields,
     };
   }
 
-  const entries = fs.readdirSync(issuesDir, { withFileTypes: true });
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    if (!entry.name.endsWith(".md")) continue;
-    if (entry.name === "README.md" || entry.name === "_template.md") continue;
+  for (const issuePath of trackedIssues) {
+    const entryName = path.basename(issuePath);
+    if (entryName === "README.md" || entryName === "_template.md") continue;
 
-    const issuePath = `issues/${entry.name}`;
-    const raw = fs.readFileSync(path.join(issuesDir, entry.name), "utf-8");
+    const raw = fs.readFileSync(path.join(process.cwd(), issuePath), "utf-8");
     const parsed = extractFrontMatter(raw);
 
     if (!parsed) {
@@ -647,6 +664,9 @@ function checkIssuePlanTaskLinkage(): {
     }
 
     const { frontMatter, body } = parsed;
+    if (hasFrontMatterStatus(frontMatter)) {
+      protocolIssueDeprecatedStatusFields.push(issuePath);
+    }
 
     for (const key of REQUIRED_ISSUE_FIELDS) {
       const keyPattern = new RegExp(`^${key}:`, "m");
@@ -659,7 +679,7 @@ function checkIssuePlanTaskLinkage(): {
 
     // 新协议格式：tkNNNN.state.board[.prio].slug.md
     // 提取 id：tkNNNN -> NNNN
-    const filenameIdMatch = entry.name.match(/^tk(\d{4})\./);
+    const filenameIdMatch = entryName.match(/^tk(\d{4})\./);
     const filenameId = filenameIdMatch ? filenameIdMatch[1] : "";
     if (issueId && filenameId && issueId !== filenameId) {
       protocolIssueIdMismatch.push(`${issuePath}: id=${issueId}, filename=tk${filenameId}`);
@@ -713,7 +733,28 @@ function checkIssuePlanTaskLinkage(): {
     protocolIssueIdMismatch,
     protocolIssueMissingSections,
     protocolIssueInvalidPlanDoc,
+    protocolIssueDeprecatedStatusFields,
   };
+}
+
+function checkTrackedPlanDeprecatedStatusFields(): string[] {
+  const deprecated: string[] = [];
+  const trackedPlans = listTrackedMarkdownFiles(["docs/plan/*.md"]);
+
+  for (const planPath of trackedPlans) {
+    const entryName = path.basename(planPath);
+    if (entryName === "README.md" || entryName === "plan-template.md") continue;
+    if (entryName.startsWith("_")) continue;
+
+    const raw = fs.readFileSync(path.join(process.cwd(), planPath), "utf-8");
+    const parsed = extractFrontMatter(raw);
+    if (!parsed) continue;
+    if (hasFrontMatterStatus(parsed.frontMatter)) {
+      deprecated.push(planPath);
+    }
+  }
+
+  return deprecated;
 }
 
 /**
@@ -749,6 +790,7 @@ export async function checkDocSync(): Promise<DocSyncReport> {
   const protocolRootChangelogCompatibility = checkRootChangelogCompatibility();
   const protocolRetiredToolNames = checkRetiredToolNamesInActiveEntryDocs();
   const issuePlanTaskLinkage = checkIssuePlanTaskLinkage();
+  const protocolPlanDeprecatedStatusFields = checkTrackedPlanDeprecatedStatusFields();
 
   const passed =
     violations.length === 0 &&
@@ -767,7 +809,9 @@ export async function checkDocSync(): Promise<DocSyncReport> {
     issuePlanTaskLinkage.protocolIssueMissingFields.length === 0 &&
     issuePlanTaskLinkage.protocolIssueIdMismatch.length === 0 &&
     issuePlanTaskLinkage.protocolIssueMissingSections.length === 0 &&
-    issuePlanTaskLinkage.protocolIssueInvalidPlanDoc.length === 0;
+    issuePlanTaskLinkage.protocolIssueInvalidPlanDoc.length === 0 &&
+    issuePlanTaskLinkage.protocolIssueDeprecatedStatusFields.length === 0 &&
+    protocolPlanDeprecatedStatusFields.length === 0;
 
   return {
     missing,
@@ -787,6 +831,8 @@ export async function checkDocSync(): Promise<DocSyncReport> {
     protocolIssueIdMismatch: issuePlanTaskLinkage.protocolIssueIdMismatch,
     protocolIssueMissingSections: issuePlanTaskLinkage.protocolIssueMissingSections,
     protocolIssueInvalidPlanDoc: issuePlanTaskLinkage.protocolIssueInvalidPlanDoc,
+    protocolIssueDeprecatedStatusFields: issuePlanTaskLinkage.protocolIssueDeprecatedStatusFields,
+    protocolPlanDeprecatedStatusFields,
     passed,
   };
 }
@@ -946,6 +992,22 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (report.protocolIssueInvalidPlanDoc.length > 0) {
       console.error("Issue plan_doc 无效或不存在：");
       for (const p of report.protocolIssueInvalidPlanDoc) {
+        console.error(`  - ${p}`);
+      }
+      console.error("");
+    }
+
+    if (report.protocolIssueDeprecatedStatusFields.length > 0) {
+      console.error("Issue front matter 不应再出现 status 字段：");
+      for (const p of report.protocolIssueDeprecatedStatusFields) {
+        console.error(`  - ${p}`);
+      }
+      console.error("");
+    }
+
+    if (report.protocolPlanDeprecatedStatusFields.length > 0) {
+      console.error("Plan front matter 不应再出现 status 字段：");
+      for (const p of report.protocolPlanDeprecatedStatusFields) {
         console.error(`  - ${p}`);
       }
       console.error("");

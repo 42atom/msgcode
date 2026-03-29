@@ -1,7 +1,6 @@
 ---
 id: 0000
 title: <简短标题>
-status: open
 owner: agent
 labels: [docs]
 risk: low
@@ -33,6 +32,7 @@ links: []
 ## Notes
 
 - <命令与关键输出>
+- 状态只看文件名，不再写 front matter `status:`
 
 ## Links
 
