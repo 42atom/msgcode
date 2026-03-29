@@ -150,7 +150,7 @@ program
 
 program
   .command("probe [category]")
-  .description("运行诊断探针（environment|permissions|config|routes|connections|resources）")
+  .description("运行诊断探针（environment|permissions|config|routes|connections|resources|session_path）")
   .option("-j, --json", "JSON 格式输出（短选项）")
   .option("--workspace <path>", "thread/context probe: workspace 绝对路径")
   .option("--chat-id <id>", "thread/context probe: chatId")

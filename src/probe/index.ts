@@ -13,6 +13,7 @@ import {
     probeConnections,
     probeResources,
     probeContext,
+    probeSessionPath,
 } from "./probes/index.js";
 import { probeJobs } from "./probes/jobs.js";
 import { probeDeps } from "./probes/deps.js";
@@ -42,6 +43,7 @@ const PROBE_CATEGORIES = [
     { name: "执行臂", key: "runner", probe: probeCodex },
     { name: "入站", key: "inbound", probe: probeInbound },
     { name: "上下文", key: "context", probe: probeContext },
+    { name: "路径", key: "session_path", probe: probeSessionPath },
 ] as const;
 
 /**

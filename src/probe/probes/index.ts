@@ -15,3 +15,4 @@ export { probeCodex } from "./runner.js";
 export { probeTts } from "./tts.js";
 export { probeInbound } from "./inbound.js";
 export { probeContext } from "./context.js";
+export { probeSessionPath } from "./session-path.js";
