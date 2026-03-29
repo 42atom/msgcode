@@ -65,8 +65,9 @@ export async function probeSessionPath(options?: ProbeOptions): Promise<ProbeRes
     }
 
     const { sessionKey: latestSessionKey, events } = pickLatestSession(filtered);
-    const actual = buildActualPath(events, workspacePath, taskId);
-    const expected = buildExpectedPath(events, workspacePath, taskId);
+    const effectiveTaskId = resolveEffectiveTaskId(events, taskId);
+    const actual = buildActualPath(events, workspacePath, effectiveTaskId);
+    const expected = buildExpectedPath(events, workspacePath, effectiveTaskId);
     const diff = buildStageDiff(actual, expected);
 
     return {
@@ -75,7 +76,7 @@ export async function probeSessionPath(options?: ProbeOptions): Promise<ProbeRes
         message: `session/path ${latestSessionKey}: ${actual.join(" -> ")}`,
         details: {
             sessionKey: latestSessionKey,
-            taskId: taskId || undefined,
+            taskId: effectiveTaskId || undefined,
             eventsPath,
             actualPath: actual,
             expectedPath: expected,
@@ -130,6 +131,22 @@ function pickLatestSession(records: RunEventRecord[]): { sessionKey: string; eve
     }
 
     return { sessionKey: selectedKey || "unknown", events: selectedEvents };
+}
+
+function resolveEffectiveTaskId(events: RunEventRecord[], taskId: string): string {
+    if (taskId) {
+        return taskId;
+    }
+
+    const sorted = events.slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    for (let index = sorted.length - 1; index >= 0; index -= 1) {
+        const candidate = (sorted[index]?.taskId || "").trim();
+        if (candidate) {
+            return candidate;
+        }
+    }
+
+    return "";
 }
 
 //////// 路径构建
