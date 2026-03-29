@@ -161,7 +161,7 @@ function extractDerivedStatusEvidence(attachmentText: string): string[] {
     if (!kind || !status || status === "ok") continue;
 
     const prefix = kind === "vision"
-      ? "图片预处理"
+      ? "图片自动预处理"
       : kind === "asr"
         ? "语音预处理"
         : "附件预处理";
@@ -183,6 +183,7 @@ function hasImageAttachmentEvidence(attachmentEvidence: string[]): boolean {
 function buildImageAttachmentGuidance(): string {
   return [
     "当前轮包含图片附件。",
+    "自动图片预处理只是前置摘要；即使未启用，也不代表后续 vision 工具不可用。",
     "禁止对图片附件路径使用 read_file。",
     "若当前正式工具面已暴露 vision，先用 vision 读取图片事实。",
     "若当前正式工具面未暴露 vision，先读 vision-index skill，再按其中指向的视觉路径执行。",
@@ -220,7 +221,7 @@ function buildAgentAttachmentContext(baseContent: string, attachmentText: string
   if (derivedStatusEvidence.length > 0) {
     contentToHandle +=
       (contentToHandle ? "\n\n" : "") +
-      "图片处理状态：" +
+      "图片自动预处理状态：" +
       "\n" +
       derivedStatusEvidence.join("\n");
   }

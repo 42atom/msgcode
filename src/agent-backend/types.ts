@@ -153,6 +153,32 @@ export interface ActionJournalEntry {
     durationMs: number;        // 执行耗时
 }
 
+////// Action Journal helpers
+
+export function getActionJournalActEntries<TEntry extends { phase: string }>(
+    actionJournal: TEntry[]
+): TEntry[] {
+    return actionJournal.filter((entry) => entry.phase === "act");
+}
+
+export function countActionJournalActs<TEntry extends { phase: string }>(
+    actionJournal: TEntry[]
+): number {
+    return getActionJournalActEntries(actionJournal).length;
+}
+
+export function buildActionJournalToolSequence<TEntry extends {
+    phase: string;
+    tool: string;
+    ok: boolean;
+}>(
+    actionJournal: TEntry[]
+): string {
+    return getActionJournalActEntries(actionJournal)
+        .map((entry) => `${entry.ok ? "ok" : "fail"}:${entry.tool}`)
+        .join(" -> ");
+}
+
 // ============================================
 // Verify Phase 类型（P5.7-R12-T3）
 // ============================================

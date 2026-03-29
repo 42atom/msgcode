@@ -296,6 +296,12 @@ describe("Phase 4: Run Events", () => {
     const bashEvent = events.find((record) => record.type === "run:tool" && record.toolName === "bash");
     expect(bashEvent).toBeTruthy();
     expect((bashEvent?.details as { readFilePath?: unknown } | undefined)?.readFilePath).toBeUndefined();
+
+    const assistantEvent = events.find((record) => record.type === "run:assistant");
+    expect(assistantEvent?.details).toMatchObject({
+      toolCallCount: 2,
+      toolSequence: "ok:read_file -> fail:bash",
+    });
   });
 
   it("handlers.ts 与 commands.ts 必须把 runContext 透传给 executeAgentTurn", () => {

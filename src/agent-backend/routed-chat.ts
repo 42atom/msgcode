@@ -18,18 +18,15 @@ import type {
     AgentRoutedChatResult,
 } from "./types.js";
 import {
+    buildActionJournalToolSequence,
+    countActionJournalActs,
+} from "./types.js";
+import {
     resolveAgentBackendRuntime,
     normalizeModelOverride,
 } from "./config.js";
 import { selectModelByDegrade, getDegradeState } from "../slo-degrade.js";
 import { runAgentToolLoop } from "./tool-loop.js";
-
-function buildToolSequence(actionJournal: AgentRoutedChatResult["actionJournal"]): string {
-    return actionJournal
-        .filter((entry) => entry.phase === "act")
-        .map((entry) => `${entry.ok ? "ok" : "fail"}:${entry.tool}`)
-        .join(" -> ");
-}
 
 function buildMessageToolLoopStopText(params: {
     actionJournal: AgentRoutedChatResult["actionJournal"];
@@ -167,9 +164,9 @@ export async function runAgentRoutedChat(options: AgentRoutedChatOptions): Promi
         soulInjected: execSoulInjected,
         temperature: usedTemperature,
         model: usedModel,
-        toolCallCount: toolLoopResult.actionJournal.length,
+        toolCallCount: countActionJournalActs(toolLoopResult.actionJournal),
         toolName: toolLoopResult.toolCall?.name,
-        toolSequence: buildToolSequence(toolLoopResult.actionJournal),
+        toolSequence: buildActionJournalToolSequence(toolLoopResult.actionJournal),
         responseLength: normalizedAnswer.length,
     });
 

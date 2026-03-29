@@ -14,6 +14,11 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+    buildActionJournalToolSequence,
+    countActionJournalActs,
+    getActionJournalActEntries,
+} from "../agent-backend/types.js";
 import { logger } from "../logger/index.js";
 import type { RunKind, RunSource, RunTerminalStatus } from "./run-types.js";
 
@@ -187,7 +192,7 @@ export function emitToolLoopRunEvents(params: {
     actionJournal: ToolLoopActEntry[];
     verifyResult?: ToolLoopVerifyResult;
 }): void {
-    const toolEntries = params.actionJournal.filter((entry) => entry.phase === "act");
+    const toolEntries = getActionJournalActEntries(params.actionJournal);
 
     for (const entry of toolEntries) {
         const errorMessage = entry.errorMessage ? clipRunEventText(entry.errorMessage, 240) : "";
@@ -223,7 +228,8 @@ export function emitToolLoopRunEvents(params: {
             route: params.route,
             details: {
                 responseLength: params.answer.length,
-                toolCallCount: toolEntries.length,
+                toolCallCount: countActionJournalActs(params.actionJournal),
+                toolSequence: buildActionJournalToolSequence(params.actionJournal),
             },
         });
     }

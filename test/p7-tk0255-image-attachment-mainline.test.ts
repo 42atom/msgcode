@@ -17,7 +17,7 @@ describe("tk0255: image attachment mainline contract and derived reason", () => 
       "[derived]",
       "kind=vision",
       "status=unavailable",
-      "reason=tool not allowed: vision",
+      "reason=自动图片预处理未获授权；不影响后续手动 vision 调用",
     ].join("\n");
 
     const content = testApi?.buildAgentAttachmentContext("帮我提取左眼数据", attachmentText) ?? "";
@@ -26,8 +26,8 @@ describe("tk0255: image attachment mainline contract and derived reason", () => 
     expect(content).toContain("禁止对图片附件路径使用 read_file");
     expect(content).toContain("若当前正式工具面未暴露 vision，先读 vision-index skill");
     expect(content).toContain("不要说“我没有视觉能力”");
-    expect(content).toContain("图片处理状态：");
-    expect(content).toContain("图片预处理: status=unavailable reason=tool not allowed: vision");
+    expect(content).toContain("图片自动预处理状态：");
+    expect(content).toContain("图片自动预处理: status=unavailable reason=自动图片预处理未获授权；不影响后续手动 vision 调用");
     expect(content).toContain("附件信息：");
     expect(content).toContain("附件 type=image mime=image/png path=/tmp/report.png digest=abc123");
   });

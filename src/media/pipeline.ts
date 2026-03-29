@@ -28,6 +28,13 @@ const AUTO_MEDIA = process.env.AUTO_MEDIA !== "0"; // 默认开启
 const AUTO_ASR = process.env.AUTO_ASR !== "0"; // 默认开启
 const AUTO_VISION = process.env.AUTO_VISION !== "0"; // 默认开启 // M4-IMG-P0: 自动视觉处理
 
+function buildAutoVisionUnavailableReason(kind: "disabled" | "not-allowed"): string {
+  if (kind === "disabled") {
+    return "自动图片预处理未启用；不影响后续手动 vision 调用";
+  }
+  return "自动图片预处理未获授权；不影响后续手动 vision 调用";
+}
+
 // ============================================
 // 类型定义
 // ============================================
@@ -252,7 +259,7 @@ async function processImage(
 
   // 检查是否启用自动视觉处理
   if (!AUTO_VISION) {
-    result.reason = "AUTO_VISION 未启用";
+    result.reason = buildAutoVisionUnavailableReason("disabled");
     return result;
   }
 
@@ -266,6 +273,13 @@ async function processImage(
 
   if (!toolResult.ok) {
     const errorMsg = toolResult.error?.message || "OCR 失败";
+    const errorCode = toolResult.error?.code || "";
+
+    if (errorCode === "TOOL_NOT_ALLOWED") {
+      result.status = "unavailable";
+      result.reason = buildAutoVisionUnavailableReason("not-allowed");
+      return result;
+    }
 
     // 区分"模型能力边界"和"真正的错误"
     // 一些 OCR/Vision 模型对极小图/纯色图会报：too blurry、尺寸不够、image too small 等

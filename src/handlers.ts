@@ -11,6 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import type { BotType } from "./router.js";
 import { executeAgentTurn, runAgentChat } from "./agent-backend.js";
+import { buildActionJournalToolSequence, countActionJournalActs } from "./agent-backend/types.js";
 import type { InboundMessage } from "./channels/types.js";
 import { clearTtsPrefs, getTtsPrefs, getVoiceReplyMode, setTtsPrefs, setVoiceReplyMode } from "./state/store.js";
 import { logger } from "./logger/index.js";
@@ -741,12 +742,9 @@ export class RuntimeRouterHandler implements CommandHandler {
                 route: routedResult.route,
                 temperature: routedResult.temperature,
                 // P5.6.2-R1: ToolLoop 观测字段
-                toolCallCount: routedResult.toolCall ? 1 : 0,
+                toolCallCount: countActionJournalActs(routedResult.actionJournal),
                 toolName: routedResult.toolCall?.name,
-                toolSequence: routedResult.actionJournal
-                    .filter((entry) => entry.phase === "act")
-                    .map((entry) => `${entry.ok ? "ok" : "fail"}:${entry.tool}`)
-                    .join(" -> "),
+                toolSequence: buildActionJournalToolSequence(routedResult.actionJournal),
                 // P5.6.8-R4e: SOUL 注入观测字段
                 soulInjected: !!assembledContext.soulContext?.content,
                 soulSource: assembledContext.soulContext?.source || "none",
