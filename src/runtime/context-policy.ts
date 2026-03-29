@@ -262,6 +262,10 @@ export async function assembleAgentContext(
         speakerId: input.currentSpeakerId,
         primaryOwnerIds: input.primaryOwnerIds,
     });
+    const channelOutputFormatContext = buildChannelOutputFormatContext({
+        channel: input.currentChannel,
+        speakerId: input.currentSpeakerId,
+    });
     const prompt = buildAgentPrompt({
         prompt: input.prompt,
         taskGoal: input.taskGoal,
@@ -270,6 +274,7 @@ export async function assembleAgentContext(
         recentMessageRosterContext,
         artifactRosterContext,
         speakerIdentityContext,
+        channelOutputFormatContext,
     });
 
     logger.info("context budget observation", {
@@ -423,6 +428,7 @@ function buildAgentPrompt(params: {
     recentMessageRosterContext?: string;
     artifactRosterContext?: string;
     speakerIdentityContext?: string;
+    channelOutputFormatContext?: string;
 }): string {
     const basePrompt = params.prompt.trim();
     const sections: string[] = [];
@@ -443,6 +449,10 @@ function buildAgentPrompt(params: {
         sections.push(`[当前会话身份事实]\n${params.speakerIdentityContext}`);
     }
 
+    if (params.channelOutputFormatContext) {
+        sections.push(`[当前输出格式约束]\n${params.channelOutputFormatContext}`);
+    }
+
     if (!params.checkpointContext) {
         sections.push(basePrompt);
         return sections.join("\n\n");
@@ -453,6 +463,21 @@ function buildAgentPrompt(params: {
         `[长期任务目标]\n${goal}\n\n${params.checkpointContext}\n\n请基于上面的任务状态继续推进，优先完成“下一步”；若已满足验收标准，则完成任务并给出可验证结果。`
     );
     return sections.join("\n\n");
+}
+
+function buildChannelOutputFormatContext(params: {
+    channel?: SessionChannel;
+    speakerId?: string;
+}): string | undefined {
+    if (params.channel === "feishu") {
+        return "当前渠道是 feishu。只输出纯文本；不要使用 markdown、代码围栏、标题、表格或引用块。";
+    }
+
+    if ((params.speakerId || "").trim() === "desktop-ui") {
+        return "当前入口是 desktop-ui。可以使用 markdown；但保持简洁，不要为了格式而格式。";
+    }
+
+    return undefined;
 }
 
 function buildCurrentMessageIdentityContext(params: {
