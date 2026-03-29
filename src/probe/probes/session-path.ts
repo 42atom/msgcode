@@ -27,12 +27,13 @@ type StageDiff = {
 export async function probeSessionPath(options?: ProbeOptions): Promise<ProbeResult> {
     const workspacePath = (options?.workspacePath || "").trim();
     const taskId = (options?.taskId || "").trim();
-    if (!taskId) {
+    const sessionKey = (options?.sessionKey || "").trim();
+    if (!taskId && !sessionKey) {
         return {
             name: "session-path",
             status: "skip",
-            message: "session/path probe 缺少 taskId",
-            fixHint: "使用 msgcode probe session_path --task-id <tkNNNN> --workspace <dir>",
+            message: "session/path probe 缺少 taskId 或 sessionKey",
+            fixHint: "使用 msgcode probe session_path --task-id <tkNNNN> --workspace <dir> 或 --session-key <key>",
         };
     }
 
@@ -47,20 +48,23 @@ export async function probeSessionPath(options?: ProbeOptions): Promise<ProbeRes
     }
 
     const records = await readRunEvents(eventsPath);
-    const filtered = records.filter((record) => (
-        record.taskId === taskId && (!workspacePath || record.workspacePath === workspacePath)
-    ));
+    const filtered = records.filter((record) => {
+        if (workspacePath && record.workspacePath !== workspacePath) return false;
+        if (taskId && record.taskId !== taskId) return false;
+        if (sessionKey && record.sessionKey !== sessionKey) return false;
+        return true;
+    });
 
     if (filtered.length === 0) {
         return {
             name: "session-path",
             status: "skip",
-            message: "未找到匹配 taskId 的 run events",
-            fixHint: "确认 taskId 是否写入 run events",
+            message: "未找到匹配 taskId/sessionKey 的 run events",
+            fixHint: "确认 taskId 或 sessionKey 是否写入 run events",
         };
     }
 
-    const { sessionKey, events } = pickLatestSession(filtered);
+    const { sessionKey: latestSessionKey, events } = pickLatestSession(filtered);
     const actual = buildActualPath(events, workspacePath, taskId);
     const expected = buildExpectedPath(events, workspacePath, taskId);
     const diff = buildStageDiff(actual, expected);
@@ -68,10 +72,10 @@ export async function probeSessionPath(options?: ProbeOptions): Promise<ProbeRes
     return {
         name: "session-path",
         status: diff.missingSteps.length > 0 || diff.orderMismatch.length > 0 ? "warning" : "pass",
-        message: `session/path ${sessionKey}: ${actual.join(" -> ")}`,
+        message: `session/path ${latestSessionKey}: ${actual.join(" -> ")}`,
         details: {
-            sessionKey,
-            taskId,
+            sessionKey: latestSessionKey,
+            taskId: taskId || undefined,
             eventsPath,
             actualPath: actual,
             expectedPath: expected,

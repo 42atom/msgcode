@@ -156,6 +156,7 @@ program
   .option("--chat-id <id>", "thread/context probe: chatId")
   .option("--prompt <text>", "thread/context probe: 当前输入")
   .option("--task-id <id>", "thread/context probe: taskId")
+  .option("--session-key <key>", "session/path probe: sessionKey")
   .option("--agent-provider <id>", "thread/context probe: agent provider")
   .option("--model <id>", "thread/context probe: model")
   .option("--system <text>", "thread/context probe: system override")
@@ -167,6 +168,7 @@ program
       chatId: options.chatId,
       prompt: options.prompt,
       taskId: options.taskId,
+      sessionKey: options.sessionKey,
       agentProvider: options.agentProvider,
       model: options.model,
       systemOverride: options.system,

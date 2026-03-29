@@ -77,6 +77,8 @@ export interface ProbeOptions {
     prompt?: string;
     /** 线程上下文探针：taskId */
     taskId?: string;
+    /** session/path probe: sessionKey */
+    sessionKey?: string;
     /** 线程上下文探针：agent provider */
     agentProvider?: string;
     /** 线程上下文探针：model */
