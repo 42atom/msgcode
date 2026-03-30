@@ -3,6 +3,7 @@ import {
   bindThreadUpdatePush,
   buildRendererHtml,
   resolveElectronRuntimePaths,
+  resolveRendererV2BuildPath,
   runSendThreadInput,
   runSetWorkspaceMemoryEnabled,
   runShowPathInFinder,
@@ -22,6 +23,11 @@ describe("electron runtime bootstrap slice", () => {
     const paths = resolveElectronRuntimePaths("file:///tmp/msgcode/dist/electron/main.js");
     expect(paths.preloadPath).toBe("/tmp/msgcode/dist/electron/preload.js");
     expect(paths.rendererEntryUrl).toBe("file:///tmp/msgcode/dist/electron/renderer.js");
+  });
+
+  it("resolves renderer-v2 production build from runtime dist sibling", () => {
+    const buildPath = resolveRendererV2BuildPath("file:///tmp/msgcode/dist/electron/main.js");
+    expect(buildPath).toBe("/tmp/msgcode/dist/renderer-v2/build/index.html");
   });
 
   it("builds a renderer shell that only loads a module entry", () => {

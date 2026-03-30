@@ -34,6 +34,11 @@ export function resolveElectronRuntimePaths(entryModuleUrl: string): ElectronRun
   };
 }
 
+export function resolveRendererV2BuildPath(entryModuleUrl: string): string {
+  const runtimeDir = path.dirname(fileURLToPath(entryModuleUrl));
+  return path.join(runtimeDir, "..", "renderer-v2", "build", "index.html");
+}
+
 export function buildRendererHtml(rendererEntryUrl: string): string {
   return [
     "<!doctype html>",
@@ -323,7 +328,7 @@ export async function runSetWorkspaceMemoryEnabled(
 
 export async function createMainWindow(entryModuleUrl = import.meta.url) {
   const { BrowserWindow } = await import("electron");
-  const { preloadPath, rendererEntryUrl } = resolveElectronRuntimePaths(entryModuleUrl);
+  const { preloadPath } = resolveElectronRuntimePaths(entryModuleUrl);
   const window = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -336,8 +341,21 @@ export async function createMainWindow(entryModuleUrl = import.meta.url) {
       nodeIntegration: false,
     },
   });
-  const html = buildRendererHtml(rendererEntryUrl);
-  await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+
+  // renderer-v2 开发模式：指向 Vite dev server
+  if (process.env.MSGCODE_RENDERER_V2_DEV === "1") {
+    await window.loadURL("http://localhost:5173");
+  } else if (process.env.MSGCODE_RENDERER_V1 === "1") {
+    // v1 旧前端（归档态，需显式启用）
+    const { rendererEntryUrl } = resolveElectronRuntimePaths(entryModuleUrl);
+    const html = buildRendererHtml(rendererEntryUrl);
+    await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  } else {
+    // 默认：renderer-v2 生产构建
+    const v2BuildPath = resolveRendererV2BuildPath(entryModuleUrl);
+    await window.loadFile(v2BuildPath);
+  }
+
   window.once("ready-to-show", () => {
     window.show();
   });

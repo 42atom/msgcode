@@ -1,0 +1,15 @@
+@import "tailwindcss";
+
+:root {
+  --background: hsl(0 0% 100%);
+  --foreground: hsl(222 84% 5%);
+  --border: hsl(214 32% 91%);
+
+  --font-ui: "Maple Mono NF CN", "Maple Mono", ui-monospace, monospace;
+}
+
+body {
+  font-family: var(--font-ui);
+  background: var(--background);
+  color: var(--foreground);
+}

@@ -30,6 +30,7 @@ async function createFakeProject(projectRoot: string): Promise<void> {
   );
   await writeFile(path.join(projectRoot, "dist", "cli.js"), "console.log('cli');\n");
   await writeFile(path.join(projectRoot, "dist", "daemon.js"), "console.log('daemon');\n");
+  await writeFile(path.join(projectRoot, "dist", "renderer-v2", "build", "index.html"), "<!doctype html>\n");
   await writeFile(path.join(projectRoot, "node_modules", "fake-dep", "index.js"), "export default 'ok';\n");
 
   for (const scriptName of [
@@ -78,6 +79,7 @@ done
     expect(result.outputRoot).toBe(outputRoot);
     expect(existsSync(path.join(outputRoot, "runtime", "dist", "cli.js"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "runtime", "dist", "daemon.js"))).toBe(true);
+    expect(existsSync(path.join(outputRoot, "runtime", "dist", "renderer-v2", "build", "index.html"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "runtime", "node_modules", "fake-dep", "index.js"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "bootstrap", "install-appliance.sh"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "appliance.manifest"))).toBe(true);

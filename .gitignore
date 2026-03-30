@@ -25,6 +25,7 @@ Thumbs.db
 # Build
 dist/
 build/
+src/renderer-v2/.svelte-kit/
 
 # Bun
 bun.lock
