@@ -86,15 +86,16 @@ describe("tk0418: session path probe", () => {
       sessionKey: "session-tk0418",
     });
 
+    expect(result.status).toBe("pass");
     expect(result.details?.taskId).toBe("tk0418");
-    expect(result.details?.actualPath).toContain("验证");
-    expect(result.details?.expectedPath).toContain("验证");
+    expect(result.details?.actualPath).toEqual(["交流", "实施", "验证", "提交"]);
+    expect(result.details?.expectedPath).toEqual(["交流", "实施", "验证", "提交"]);
     expect(result.details?.diff).toEqual({
-      actual: ["交流", "实施", "提交", "验证"],
+      actual: ["交流", "实施", "验证", "提交"],
       expected: ["交流", "实施", "验证", "提交"],
       missingSteps: [],
       extraSteps: [],
-      orderMismatch: ["验证"],
+      orderMismatch: [],
     });
   });
 });

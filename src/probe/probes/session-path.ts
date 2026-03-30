@@ -159,16 +159,19 @@ function buildActualPath(events: RunEventRecord[], workspacePath: string, taskId
         }
     };
 
+    let terminalStage: SessionStage | null = null;
     const sorted = events.slice().sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
     for (const event of sorted) {
         if (event.type === "run:start") pushStage("交流");
         if (event.type === "run:tool") pushStage("实施");
-        if (event.type === "run:error") pushStage("失败");
+        if (event.type === "run:error") {
+            terminalStage = "失败";
+        }
         if (event.type === "run:end") {
             if (event.status === "failed") {
-                pushStage("失败");
+                terminalStage = "失败";
             } else {
-                pushStage("提交");
+                terminalStage = "提交";
             }
         }
     }
@@ -177,8 +180,12 @@ function buildActualPath(events: RunEventRecord[], workspacePath: string, taskId
     if (evidence) {
         pushStage("验证");
         if (!evidence.ok) {
-            pushStage("失败");
+            terminalStage = "失败";
         }
+    }
+
+    if (terminalStage) {
+        pushStage(terminalStage);
     }
 
     return stages;
