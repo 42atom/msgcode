@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>search-solid</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/search-solid" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd">
+        <use fill-opacity="0" fill="#000000" xlink:href="#path-1"></use>
+        <g id="Graphic" stroke-width="1">
+            <g id="Group">
+                <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+                <path d="M9.33333333,2.048 C10.6680418,2.81846461 11.6042231,4.12861765 11.9007094,5.64095304 C12.1971956,7.15328843 11.8249988,8.71994284 10.88,9.93733333 L14.4713333,13.5286667 C14.7239815,13.7902526 14.7203682,14.2060565 14.4632124,14.4632124 C14.2060565,14.7203682 13.7902526,14.7239815 13.5286667,14.4713333 L9.93666667,10.88 C7.8193102,12.522965 4.81155724,12.3394782 2.90961567,10.4513176 C1.00767411,8.56315691 0.802319976,5.55681778 2.42984424,3.42756974 C4.05736849,1.2983217 7.01223388,0.707546121 9.33333333,2.04733333" id="Path" fill="#000000"></path>
+            </g>
+        </g>
+    </g>
+</svg>

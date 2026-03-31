@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>face-solid</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/face-solid" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd">
+        <use fill-opacity="0" fill="#000000" xlink:href="#path-1"></use>
+        <g id="Group" stroke-width="1">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M14,8.00000954 C14,5.51306334 12.4655869,3.28397348 10.142628,2.3958768 C7.81966904,1.50778013 5.18962056,2.14478517 3.53046039,3.99736217 C1.87130022,5.84993916 1.52698368,8.53403613 2.66481907,10.7454123 C3.80265446,12.9567885 6.18676066,14.2370104 8.65866667,13.964" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="6" y1="6.66666667" x2="6.00666667" y2="6.66666667" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="10" y1="6.66666667" x2="10.0066667" y2="6.66666667" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></line>
+            <path d="M6.33333333,10 C6.8269994,10.47439 7.50019611,10.714644 8.18266667,10.66" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+            <path d="M12.6626667,14.3333333 L14.3413333,12.6133333 C14.7742766,12.1649163 14.7754542,11.4545166 14.344,11.0046667 C14.139945,10.7914637 13.8578259,10.6706113 13.5627098,10.6699823 C13.2675936,10.6693533 12.984962,10.7890021 12.78,11.0013333 L12.668,11.116 L12.556,11.0013333 C12.3518542,10.7882178 12.0696839,10.6674859 11.7745678,10.6669811 C11.4794517,10.6664795 11.1968714,10.7862485 10.992,10.9986667 C10.5594841,11.446998 10.5583068,12.1569032 10.9893333,12.6066667 L12.6626667,14.3333333" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+        </g>
+    </g>
+</svg>

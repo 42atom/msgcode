@@ -2,6 +2,10 @@
 // 类型从 thread-surface-bridge 推断，不改合同
 
 import type {
+  OpenSettingsWindowRequest,
+  PatchGlobalSettingsRequest,
+  PatchWorkspaceSettingsRequest,
+  ReadWorkspaceSettingsRequest,
   ThreadSurfaceBridge,
   ThreadSurfaceRunCommandRequest,
   SendThreadInputRequest,
@@ -31,11 +35,29 @@ export const bridge = {
     await window.msgcodeThreadSurface.showPathInFinder(request);
   },
 
+  async openSettingsWindow(request: OpenSettingsWindowRequest = {}): Promise<void> {
+    await window.msgcodeThreadSurface.openSettingsWindow(request);
+  },
+
   async setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void> {
     await window.msgcodeThreadSurface.setWorkspaceMemoryEnabled(request);
+  },
+
+  async patchGlobalSettings<T = unknown>(request: PatchGlobalSettingsRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchGlobalSettings(request) as T;
+  },
+
+  async readWorkspaceSettings<T = unknown>(request: ReadWorkspaceSettingsRequest = {}): Promise<T> {
+    return await window.msgcodeThreadSurface.readWorkspaceSettings(request) as T;
+  },
+
+  async patchWorkspaceSettings<T = unknown>(request: PatchWorkspaceSettingsRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchWorkspaceSettings(request) as T;
   },
 
   onThreadUpdate(callback: (event: ThreadUpdateEvent) => void): () => void {
     return window.msgcodeThreadSurface.onThreadUpdate(callback);
   }
 };
+
+export type { PatchGlobalSettingsRequest, PatchWorkspaceSettingsRequest };

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>docker-send-waitforinput</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/docker-send-waitforinput" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <polyline id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" points="9.33333333 4 14 8.66666667 11.3333333 11.3333333"></polyline>
+            <path d="M3.88533333,12.1146667 C4.23891828,12.4683584 4.7185465,12.6670694 5.21866667,12.6670694 C5.71878684,12.6670694 6.19841506,12.4683584 6.552,12.1146667 L13.6093333,5.05733333 C13.8594987,4.80726932 14.0000486,4.46804891 14.0000486,4.11433333 C14.0000486,3.76061776 13.8594987,3.42139735 13.6093333,3.17133333 L12.8286667,2.39066667 C12.5786027,2.14050132 12.2393822,1.99995138 11.8856667,1.99995138 C11.5319511,1.99995138 11.1927307,2.14050132 10.9426667,2.39066667 L3.88533333,9.448 C3.53164156,9.80158494 3.33293061,10.2812132 3.33293061,10.7813333 C3.33293061,11.2814535 3.53164156,11.7610817 3.88533333,12.1146667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="2.66666667" y1="13.3333333" x2="3.84533333" y2="12.1546667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+        </g>
+    </g>
+</svg>

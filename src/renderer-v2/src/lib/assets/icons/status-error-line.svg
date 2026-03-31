@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>status-error-line</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/status-error-line" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M13,8.38133333 L8,13.3333333 L3,8.38133333 C2.10086531,7.50638761 1.76915304,6.20069357 2.14165341,5.00268827 C2.51415378,3.80468298 3.5277689,2.91729673 4.76450808,2.70646644 C6.00124726,2.49563615 7.25161906,2.99707439 8,4.004 C8.75151713,3.0045241 9.99921729,2.50974221 11.2314694,2.72254425 C12.4637216,2.9353463 13.473214,3.81993086 13.845995,5.01356583 C14.2187759,6.2072008 13.8921295,7.50907133 13,8.38533333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <polyline id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" points="8 4 6.66666667 6.66666667 9.33333333 8.66666667 8 11.3333333 8 13.3333333"></polyline>
+        </g>
+    </g>
+</svg>

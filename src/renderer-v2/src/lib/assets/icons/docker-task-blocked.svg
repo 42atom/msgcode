@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>docker-task-blocked</title>
+    <g id="icon/docker-task-blocked" stroke="none" fill="none" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M2.66666667,5.33333333 C2.66666667,4.9651435 2.9651435,4.66666667 3.33333333,4.66666667 L12.6666667,4.66666667 C13.0348565,4.66666667 13.3333333,4.9651435 13.3333333,5.33333333 L13.3333333,10 C13.3333333,10.3681898 13.0348565,10.6666667 12.6666667,10.6666667 L3.33333333,10.6666667 C2.9651435,10.6666667 2.66666667,10.3681898 2.66666667,10 L2.66666667,5.33333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="4.66666667" y1="10.6666667" x2="4.66666667" y2="13.3333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="5" y1="10.6666667" x2="11" y2="4.66666667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="9" y1="10.6666667" x2="13.3333333" y2="6.33333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="2.66666667" y1="9" x2="7" y2="4.66666667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="11.3333333" y1="10.6666667" x2="11.3333333" y2="13.3333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="3.33333333" y1="13.3333333" x2="6" y2="13.3333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="10" y1="13.3333333" x2="12.6666667" y2="13.3333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="11.3333333" y1="4.66666667" x2="11.3333333" y2="3.33333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="4.66666667" y1="4.66666667" x2="4.66666667" y2="3.33333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+        </g>
+    </g>
+</svg>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>docker-send-steer</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/docker-send-steer" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M6,8 L3.60933333,8 C3.33973607,7.99994243 3.09671063,7.837515 2.99354801,7.58843637 C2.8903854,7.33935774 2.94739472,7.05266284 3.138,6.862 L7.52866667,2.47133333 C7.7889999,2.21107871 8.2110001,2.21107871 8.47133333,2.47133333 L12.862,6.862 C13.0526053,7.05266284 13.1096146,7.33935774 13.006452,7.58843637 C12.9032894,7.837515 12.6602639,7.99994243 12.3906667,8 L10,8 L10,10 L6,10 L6,8" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="6" y1="12.6666667" x2="10" y2="12.6666667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+        </g>
+    </g>
+</svg>

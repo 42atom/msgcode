@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>docker-thread</title>
+    <g id="icon/docker-thread" stroke="none" fill="none" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <polyline id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" points="12 3.33333333 14 5.33333333 12 7.33333333"></polyline>
+            <polyline id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" points="2 12 5.33333333 12 10 5.33333333 14 5.33333333"></polyline>
+        </g>
+    </g>
+</svg>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>search-line</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/search-line" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M2,6.66666667 C2,8.3339061 2.88946161,9.87449888 4.33333331,10.7081186 C5.77720502,11.5417383 7.55612832,11.5417383 9,10.7081186 C10.4438717,9.87449888 11.3333333,8.3339061 11.3333333,6.66666667 C11.3333333,4.99942723 10.4438717,3.45883445 9,2.62521472 C7.55612832,1.791595 5.77720502,1.791595 4.33333331,2.62521472 C2.88946161,3.45883445 2,4.99942723 2,6.66666667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="14" y1="14" x2="10" y2="10" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+        </g>
+    </g>
+</svg>

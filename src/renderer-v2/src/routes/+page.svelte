@@ -1,77 +1,51 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { bridge } from "$lib/bridge.js";
+  import arrowLeftLineIcon from "$lib/assets/icons/arrow-left-line.svg";
+  import arrowRightLineIcon from "$lib/assets/icons/arrow-right-line.svg";
+  import baseLineIcon from "$lib/assets/icons/base-line.svg";
+  import chevronDownIcon from "$lib/assets/icons/chevron-down.svg";
+  import finderLineIcon from "$lib/assets/icons/finder-line.svg";
+  import neighborLineIcon from "$lib/assets/icons/neighbor-line.svg";
+  import settingsLineIcon from "$lib/assets/icons/settings-line.svg";
+  import workspaceLineIcon from "$lib/assets/icons/workspace-line.svg";
   import type {
     ThreadSurfaceSection,
     WorkspaceTreeItem,
   } from "$lib/types.js";
   import {
     mainWindow,
-    toggleSection,
+    buildThreadKey,
     observerSectionKey,
-    pendingComposerThreads,
     pendingComposerErrors,
+    pendingComposerThreads,
+    toggleSection,
   } from "$lib/state.svelte.js";
   import { bindActiveThreadUpdates } from "$lib/thread-update.js";
 
-  ////// onMount: 等价 v1 加载顺序
+  interface SectionItem {
+    section: ThreadSurfaceSection;
+    label: string;
+    icon: string;
+  }
+
+  ////// shell
+  const SECTION_ITEMS: SectionItem[] = [
+    { section: "neighbor", label: "邻居", icon: neighborLineIcon },
+    { section: "base", label: "基座", icon: baseLineIcon },
+    { section: "workspace", label: "工作区", icon: workspaceLineIcon },
+  ];
+
+  let composerInput = $state("");
+  let isSubmitting = $state(false);
+  let isLeftPanelCollapsed = $state(false);
+  let isRightPanelCollapsed = $state(false);
+
+  ////// lifecycle
   onMount(async () => {
-    mainWindow.loadState = "loading";
-    try {
-      const tree = await bridge.runCommand<{ data?: { workspaces?: WorkspaceTreeItem[] } }>({
-        command: "workspace-tree",
-      });
-      mainWindow.workspaceTree = tree ?? {};
-
-      // v1 逻辑：选"第一个有 thread 的 workspace"，没有则选"第一个 workspace"
-      const workspaces = tree?.data?.workspaces ?? [];
-      const firstWithThreads = workspaces.find((w) => w.threads.length > 0);
-      const firstWorkspace = workspaces[0] ?? null;
-      const targetWs = firstWithThreads ?? firstWorkspace;
-
-      if (!targetWs) {
-        // 无任何 workspace：回到 v1 空树行为，thread + shared 全置空，不发请求
-        mainWindow.thread = null;
-        mainWindow.shared = null;
-        mainWindow.loadState = "loaded";
-        return;
-      }
-
-      mainWindow.selectedWorkspace = targetWs.name;
-      mainWindow.selectedWorkspacePath = targetWs.path;
-      const firstThread = (firstWithThreads ?? targetWs).threads[0] ?? null;
-      mainWindow.selectedThreadId = firstThread?.threadId ?? "";
-
-      // 有 threadId → 并行加载 thread + shared；无 threadId → 只加载 shared
-      if (mainWindow.selectedThreadId) {
-        const [thr, shared] = await Promise.all([
-          bridge.runCommand<typeof mainWindow.thread>({
-            command: "thread",
-            workspace: mainWindow.selectedWorkspace,
-            threadId: mainWindow.selectedThreadId,
-          }),
-          bridge.runCommand<typeof mainWindow.shared>({
-            command: "shared",
-            workspace: mainWindow.selectedWorkspace,
-          }),
-        ]);
-        mainWindow.thread = thr ?? null;
-        mainWindow.shared = shared ?? null;
-      } else {
-        const shared = await bridge.runCommand<typeof mainWindow.shared>({
-          command: "shared",
-          workspace: mainWindow.selectedWorkspace,
-        });
-        mainWindow.shared = shared ?? null;
-      }
-      mainWindow.loadState = "loaded";
-    } catch (e) {
-      mainWindow.loadingError = e instanceof Error ? e.message : String(e);
-      mainWindow.loadState = "error";
-    }
+    await loadInitialState();
   });
 
-  ////// 订阅 thread update push（等价 v1 handleThreadUpdateEvent）
   onMount(() => {
     return bindActiveThreadUpdates(bridge, {
       getSelection() {
@@ -94,109 +68,324 @@
     });
   });
 
-  ////// 左栏 workspace 切换：重加载 thread + shared（无 threadId 时只加载 shared）
-  async function selectWorkspace(ws: WorkspaceTreeItem) {
-    if (ws.name === mainWindow.selectedWorkspace) return;
-    mainWindow.selectedWorkspace = ws.name;
-    mainWindow.selectedWorkspacePath = ws.path;
+  ////// data loading
+  async function loadInitialState(): Promise<void> {
     mainWindow.loadState = "loading";
-    const firstThread = ws.threads[0] ?? null;
-    mainWindow.selectedThreadId = firstThread?.threadId ?? "";
+    mainWindow.loadingError = null;
+
+    try {
+      const tree = await bridge.runCommand<{ data?: { workspaces?: WorkspaceTreeItem[] } }>({
+        command: "workspace-tree",
+      });
+      mainWindow.workspaceTree = tree ?? {};
+
+      const workspaces = tree?.data?.workspaces ?? [];
+      const firstWithThreads = workspaces.find((workspace) => workspace.threads.length > 0);
+      const fallbackWorkspace = workspaces[0] ?? null;
+      const targetWorkspace = firstWithThreads ?? fallbackWorkspace;
+
+      if (!targetWorkspace) {
+        mainWindow.selectedWorkspace = "";
+        mainWindow.selectedWorkspacePath = "";
+        mainWindow.selectedThreadId = "";
+        mainWindow.thread = null;
+        mainWindow.shared = null;
+        mainWindow.loadState = "loaded";
+        return;
+      }
+
+      mainWindow.selectedWorkspace = targetWorkspace.name;
+      mainWindow.selectedWorkspacePath = targetWorkspace.path;
+      mainWindow.selectedThreadId = targetWorkspace.threads[0]?.threadId ?? "";
+      await hydrateWorkspaceSurface(
+        targetWorkspace.name,
+        targetWorkspace.path,
+        mainWindow.selectedThreadId,
+      );
+    } catch (error) {
+      mainWindow.loadingError = error instanceof Error ? error.message : String(error);
+      mainWindow.loadState = "error";
+    }
+  }
+
+  async function hydrateWorkspaceSurface(
+    workspaceName: string,
+    workspacePath: string,
+    threadId: string,
+  ): Promise<void> {
+    mainWindow.selectedWorkspace = workspaceName;
+    mainWindow.selectedWorkspacePath = workspacePath;
+    mainWindow.selectedThreadId = threadId;
+    mainWindow.loadingError = null;
+
+    if (!threadId) {
+      const shared = await bridge.runCommand<typeof mainWindow.shared>({
+        command: "shared",
+        workspace: workspaceName,
+      });
+      mainWindow.thread = null;
+      mainWindow.shared = shared ?? null;
+      mainWindow.loadState = "loaded";
+      return;
+    }
+
+    const [thread, shared] = await Promise.all([
+      bridge.runCommand<typeof mainWindow.thread>({
+        command: "thread",
+        workspace: workspaceName,
+        threadId,
+      }),
+      bridge.runCommand<typeof mainWindow.shared>({
+        command: "shared",
+        workspace: workspaceName,
+      }),
+    ]);
+
+    mainWindow.thread = thread ?? null;
+    mainWindow.shared = shared ?? null;
+    mainWindow.loadState = "loaded";
+  }
+
+  async function selectWorkspace(workspace: WorkspaceTreeItem): Promise<void> {
+    if (workspace.name === mainWindow.selectedWorkspace) {
+      return;
+    }
+
+    mainWindow.loadState = "loading";
     mainWindow.thread = null;
 
     try {
-      if (mainWindow.selectedThreadId) {
-        const [thr, shared] = await Promise.all([
-          bridge.runCommand<typeof mainWindow.thread>({
-            command: "thread",
-            workspace: mainWindow.selectedWorkspace,
-            threadId: mainWindow.selectedThreadId,
-          }),
-          bridge.runCommand<typeof mainWindow.shared>({
-            command: "shared",
-            workspace: mainWindow.selectedWorkspace,
-          }),
-        ]);
-        mainWindow.thread = thr ?? null;
-        mainWindow.shared = shared ?? null;
-      } else {
-        const shared = await bridge.runCommand<typeof mainWindow.shared>({
-          command: "shared",
-          workspace: mainWindow.selectedWorkspace,
-        });
-        mainWindow.shared = shared ?? null;
-      }
-      mainWindow.loadState = "loaded";
-    } catch (e) {
-      mainWindow.loadingError = e instanceof Error ? e.message : String(e);
+      await hydrateWorkspaceSurface(
+        workspace.name,
+        workspace.path,
+        workspace.threads[0]?.threadId ?? "",
+      );
+    } catch (error) {
+      mainWindow.loadingError = error instanceof Error ? error.message : String(error);
       mainWindow.loadState = "error";
     }
   }
 
-  ////// 左栏 thread 切换：只重加载 thread
-  async function selectThread(ws: WorkspaceTreeItem, threadId: string) {
-    if (threadId === mainWindow.selectedThreadId) return;
-    mainWindow.selectedWorkspace = ws.name;
-    mainWindow.selectedWorkspacePath = ws.path;
+  async function selectThread(workspace: WorkspaceTreeItem, threadId: string): Promise<void> {
+    if (threadId === mainWindow.selectedThreadId) {
+      return;
+    }
+
+    mainWindow.selectedWorkspace = workspace.name;
+    mainWindow.selectedWorkspacePath = workspace.path;
     mainWindow.selectedThreadId = threadId;
+    mainWindow.loadingError = null;
     mainWindow.loadState = "loading";
+
     try {
-      const thr = await bridge.runCommand<typeof mainWindow.thread>({
+      const thread = await bridge.runCommand<typeof mainWindow.thread>({
         command: "thread",
-        workspace: mainWindow.selectedWorkspace,
-        threadId: mainWindow.selectedThreadId,
+        workspace: workspace.name,
+        threadId,
       });
-      mainWindow.thread = thr ?? null;
+      mainWindow.thread = thread ?? null;
       mainWindow.loadState = "loaded";
-    } catch (e) {
-      mainWindow.loadingError = e instanceof Error ? e.message : String(e);
+    } catch (error) {
+      mainWindow.loadingError = error instanceof Error ? error.message : String(error);
       mainWindow.loadState = "error";
     }
   }
 
-  ////// Section tab 切换：只改 selectedSection，不重请求
-  function switchSection(sec: ThreadSurfaceSection) {
-    mainWindow.section = sec;
+  ////// shell actions
+  function switchSection(section: ThreadSurfaceSection): void {
+    mainWindow.section = section;
   }
 
-  ////// 辅助：时间格式化
+  function toggleLeftPanel(): void {
+    isLeftPanelCollapsed = !isLeftPanelCollapsed;
+  }
+
+  function toggleRightPanel(): void {
+    isRightPanelCollapsed = !isRightPanelCollapsed;
+  }
+
+  async function openSettingsWindow(): Promise<void> {
+    await bridge.openSettingsWindow({ route: "/settings" });
+  }
+
+  async function openPathInFinder(targetPath?: string): Promise<void> {
+    const path = targetPath?.trim();
+    if (!path) {
+      return;
+    }
+    await bridge.showPathInFinder({ path });
+  }
+
+  ////// display helpers
+  function workspaceItems(): WorkspaceTreeItem[] {
+    return mainWindow.workspaceTree.data?.workspaces ?? [];
+  }
+
+  function selectedWorkspaceItem(): WorkspaceTreeItem | null {
+    return workspaceItems().find((workspace) => workspace.name === mainWindow.selectedWorkspace) ?? null;
+  }
+
+  function currentThreadTitle(): string {
+    return mainWindow.thread?.data?.thread?.title ?? mainWindow.selectedThreadId ?? "当前线程";
+  }
+
+  function sectionLabel(section = mainWindow.section): string {
+    return SECTION_ITEMS.find((item) => item.section === section)?.label ?? "工作区";
+  }
+
+  function sectionCount(section: ThreadSurfaceSection): number {
+    if (section === "workspace") {
+      return workspaceItems().length;
+    }
+
+    if (section === "base") {
+      const builtinCount = mainWindow.shared?.data?.hall?.packs?.builtin?.length ?? 0;
+      const userCount = mainWindow.shared?.data?.hall?.packs?.user?.length ?? 0;
+      const siteCount = mainWindow.shared?.data?.hall?.sites?.length ?? 0;
+      return builtinCount + userCount + siteCount;
+    }
+
+    return mainWindow.shared?.data?.neighbor?.neighbors?.length ?? 0;
+  }
+
+  function runtimeSummaryLabel(): string {
+    const runtimeStatus = mainWindow.shared?.data?.hall?.runtime?.summary?.status ?? "";
+    if (runtimeStatus === "ok") {
+      return "runtime 正常";
+    }
+    if (runtimeStatus) {
+      return `runtime ${runtimeStatus}`;
+    }
+    return "runtime 就绪";
+  }
+
   function fmtDate(iso?: string): string {
-    if (!iso) return "—";
+    if (!iso) {
+      return "—";
+    }
+
     try {
-      return new Date(iso).toLocaleString("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      return new Date(iso).toLocaleString("zh-CN", {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
     } catch {
       return iso;
     }
   }
 
-  ////// 辅助：is section collapsed
   function isCollapsed(key: string): boolean {
     return mainWindow.collapsedSections.has(key);
   }
 
-  ////// Composer submit：等价 v1 bindThreadComposer submit 流程
-  let composerInput = $state("");
-  let isSubmitting = $state(false);
+  function currentPackCount(): number {
+    const builtinCount = mainWindow.shared?.data?.hall?.packs?.builtin?.length ?? 0;
+    const userCount = mainWindow.shared?.data?.hall?.packs?.user?.length ?? 0;
+    return builtinCount + userCount;
+  }
 
-  async function submitComposer() {
+  function currentCapabilityCount(): number {
+    return mainWindow.shared?.data?.capabilities?.capabilities?.length ?? 0;
+  }
+
+  function formatEntrySummary(entry: unknown): string {
+    if (typeof entry === "string") {
+      return entry;
+    }
+
+    if (typeof entry === "number" || typeof entry === "boolean") {
+      return String(entry);
+    }
+
+    if (entry && typeof entry === "object") {
+      const record = entry as Record<string, unknown>;
+      const preferred = [
+        record.summary,
+        record.message,
+        record.title,
+        record.status,
+        record.kind,
+        record.type,
+      ].find((value) => typeof value === "string" && value.trim().length > 0);
+
+      if (typeof preferred === "string") {
+        return preferred;
+      }
+
+      return JSON.stringify(record);
+    }
+
+    return "暂无";
+  }
+
+  function recentStatusEntries(): string[] {
+    return (mainWindow.thread?.data?.workStatus?.recentEntries ?? [])
+      .slice(0, 3)
+      .map((entry) => formatEntrySummary(entry));
+  }
+
+  function recentMailboxEntries(): string[] {
+    return (mainWindow.shared?.data?.neighbor?.mailbox?.entries ?? [])
+      .slice(0, 3)
+      .map((entry) => formatEntrySummary(entry));
+  }
+
+  function workbenchGridClass(): string {
+    if (isLeftPanelCollapsed && isRightPanelCollapsed) {
+      return "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)]";
+    }
+
+    if (isLeftPanelCollapsed) {
+      return "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_292px]";
+    }
+
+    if (isRightPanelCollapsed) {
+      return "grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)]";
+    }
+
+    return "grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)_292px]";
+  }
+
+  function headerGridClass(): string {
+    if (isLeftPanelCollapsed && isRightPanelCollapsed) {
+      return "grid grid-cols-[40px_minmax(0,1fr)_40px] items-center border-b border-black/8 bg-white";
+    }
+
+    if (isLeftPanelCollapsed) {
+      return "grid grid-cols-[40px_minmax(0,1fr)_292px] items-center border-b border-black/8 bg-white";
+    }
+
+    if (isRightPanelCollapsed) {
+      return "grid grid-cols-[248px_minmax(0,1fr)_40px] items-center border-b border-black/8 bg-white";
+    }
+
+    return "grid grid-cols-[248px_minmax(0,1fr)_292px] items-center border-b border-black/8 bg-white";
+  }
+
+  ////// composer
+  async function submitComposer(): Promise<void> {
     const text = composerInput.trim();
-    if (!text || isSubmitting) return;
+    if (!text || isSubmitting || !mainWindow.selectedWorkspacePath || !mainWindow.selectedThreadId) {
+      return;
+    }
 
-    const threadKey = buildThreadKey(mainWindow.selectedWorkspacePath, mainWindow.selectedThreadId);
+    const threadKey = buildThreadKey(
+      mainWindow.selectedWorkspacePath,
+      mainWindow.selectedThreadId,
+    );
     isSubmitting = true;
 
     try {
-      // 禁用态由 isSubmitting 控制
       await bridge.sendThreadInput({
         workspacePath: mainWindow.selectedWorkspacePath,
         threadId: mainWindow.selectedThreadId,
         text,
       });
 
-      // 清空 input
       composerInput = "";
 
-      // 重载 thread（等价 v1 刷新 envelope）
       const refreshedThread = await bridge.runCommand<typeof mainWindow.thread>({
         command: "thread",
         workspace: mainWindow.selectedWorkspace,
@@ -204,622 +393,649 @@
       });
       mainWindow.thread = refreshedThread ?? null;
 
-      // 检查最新 message：若 assistant 为空，进入等待态
       const messages = mainWindow.thread?.data?.thread?.messages ?? [];
       const latestMessage = messages[messages.length - 1];
       if (latestMessage && !latestMessage.assistant) {
         pendingComposerThreads.add(threadKey);
       }
-    } catch (e) {
-      const errorMsg = e instanceof Error ? e.message : String(e);
-      pendingComposerErrors.set(threadKey, errorMsg);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      pendingComposerErrors.set(threadKey, errorMessage);
     } finally {
       isSubmitting = false;
     }
   }
 
-  ////// Composer keydown：Enter（无 shift）→ submit
-  function handleComposerKeydown(e: KeyboardEvent) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      submitComposer();
+  function handleComposerKeydown(event: KeyboardEvent): void {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submitComposer();
     }
   }
-
-  ////// 右栏 observer section 行
 </script>
 
-<div class="grid grid-cols-[248px_1fr_292px] gap-2.5 h-screen p-2.5 bg-white select-none">
-
-  <!-- ============ LEFT PANEL ============ -->
-  <aside class="flex flex-col border border-neutral-200 rounded-xl overflow-hidden">
-
-    <!-- header -->
-    <div class="px-3 pt-3 pb-2 border-b border-neutral-200 shrink-0">
-      <p class="text-[11px] leading-4 text-neutral-400 uppercase tracking-widest">Surface</p>
-      <h2 class="text-[13px] leading-5 font-medium mt-0.5">Main Window</h2>
-    </div>
-
-    <!-- section tabs -->
-    <nav class="flex border-b border-neutral-200 shrink-0">
+<div class="grid h-screen grid-rows-[46px_minmax(0,1fr)] bg-[#f3f4f6] text-[#1b1b1d] select-none">
+  <header class={headerGridClass()}>
+    <div class="flex h-full items-center gap-2 border-r border-black/8 px-3">
       <button
-        class="flex-1 py-2 text-[11px] tracking-wide transition-colors
-          {mainWindow.section === 'workspace' ? 'text-neutral-900 font-medium border-b-2 border-neutral-800' : 'text-neutral-400 hover:text-neutral-600'}"
-        onclick={() => switchSection("workspace")}
-      >Workspace</button>
-      <button
-        class="flex-1 py-2 text-[11px] tracking-wide transition-colors
-          {mainWindow.section === 'base' ? 'text-neutral-900 font-medium border-b-2 border-neutral-800' : 'text-neutral-400 hover:text-neutral-600'}"
-        onclick={() => switchSection("base")}
-      >Base</button>
-      <button
-        class="flex-1 py-2 text-[11px] tracking-wide transition-colors
-          {mainWindow.section === 'neighbor' ? 'text-neutral-900 font-medium border-b-2 border-neutral-800' : 'text-neutral-400 hover:text-neutral-600'}"
-        onclick={() => switchSection("neighbor")}
-      >Neighbor</button>
-    </nav>
+        type="button"
+        class="window-back-icon inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
+        onclick={toggleLeftPanel}
+        aria-label={isLeftPanelCollapsed ? "展开左侧内容" : "收起左侧内容"}
+      >
+        <img
+          src={isLeftPanelCollapsed ? arrowRightLineIcon : arrowLeftLineIcon}
+          alt=""
+          class="size-4 shrink-0 opacity-80"
+        />
+      </button>
 
-    <!-- section body -->
-    <div class="flex-1 overflow-y-auto">
-
-      <!-- ===== workspace section ===== -->
-      {#if mainWindow.section === "workspace"}
-        {#if mainWindow.loadState === "loading" && !mainWindow.workspaceTree.data?.workspaces}
-          <p class="p-3 text-[12px] text-neutral-400">Loading...</p>
-        {:else if mainWindow.loadingError && !mainWindow.workspaceTree.data?.workspaces}
-          <p class="p-3 text-[12px] text-red-500">Error: {mainWindow.loadingError}</p>
-        {:else}
-          {#each mainWindow.workspaceTree.data?.workspaces ?? [] as ws}
-            <div class="border-b border-neutral-100 last:border-0">
-              <!-- workspace row -->
-              <button
-                class="w-full text-left px-3 py-2 text-[12px] transition-colors
-                  {ws.name === mainWindow.selectedWorkspace ? 'bg-neutral-100 font-medium text-neutral-900' : 'text-neutral-700 hover:bg-neutral-50'}"
-                onclick={() => selectWorkspace(ws)}
-              >
-                <span class="block truncate">{ws.name}</span>
-                <span class="block text-[11px] text-neutral-400 truncate mt-0.5">{ws.path}</span>
-              </button>
-              <!-- thread list -->
-              {#if ws.name === mainWindow.selectedWorkspace && ws.threads.length > 0}
-                <div class="bg-neutral-50">
-                  {#each ws.threads as t}
-                    <button
-                      class="w-full text-left pl-6 pr-3 py-1.5 text-[12px] transition-colors
-                        {t.threadId === mainWindow.selectedThreadId ? 'text-neutral-900 font-medium border-l-2 border-neutral-800 bg-white' : 'text-neutral-500 hover:text-neutral-800 hover:border-l-2 hover:border-neutral-300'}"
-                      onclick={() => selectThread(ws, t.threadId)}
-                    >
-                      <span class="block truncate">{t.title || t.threadId}</span>
-                    </button>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/each}
-        {/if}
-
-      <!-- ===== base section ===== -->
-      {:else if mainWindow.section === "base"}
-        {#if !mainWindow.shared?.data?.hall}
-          <p class="p-3 text-[12px] text-neutral-400">No hall data</p>
-        {:else}
-          {@const packs = mainWindow.shared?.data?.hall?.packs}
-          {@const builtinPacks = packs?.builtin ?? []}
-          {@const userPacks = packs?.user ?? []}
-          {@const sites = mainWindow.shared?.data?.hall?.sites ?? []}
-          {#if builtinPacks.length > 0}
-            <div class="px-3 py-2">
-              <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">Builtin Packs</p>
-              {#each builtinPacks as p}
-                <div class="flex justify-between items-baseline mt-1.5">
-                  <span class="text-[12px] text-neutral-700 truncate">{p.name}</span>
-                  <span class="text-[11px] text-neutral-400 shrink-0 ml-2">v{p.version ?? "?"}</span>
-                </div>
-              {/each}
-            </div>
-          {/if}
-          {#if userPacks.length > 0}
-            <div class="px-3 py-2">
-              <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">User Packs</p>
-              {#each userPacks as p}
-                <div class="flex justify-between items-baseline mt-1.5">
-                  <span class="text-[12px] text-neutral-700 truncate">{p.name}</span>
-                  <span class="text-[11px] text-neutral-400 shrink-0 ml-2">v{p.version ?? "?"}</span>
-                </div>
-              {/each}
-            </div>
-          {/if}
-          {#if sites.length > 0}
-            <div class="px-3 py-2">
-              <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">Sites</p>
-              {#each sites as s}
-                <div class="mt-1.5">
-                  <span class="text-[12px] text-neutral-700">{s.title}</span>
-                  {#if s.kind}
-                    <span class="ml-1.5 text-[11px] text-neutral-400">({s.kind})</span>
-                  {/if}
-                </div>
-              {/each}
-            </div>
-          {/if}
-          {#if builtinPacks.length === 0 && userPacks.length === 0 && sites.length === 0}
-            <p class="p-3 text-[12px] text-neutral-400">No packs or sites</p>
-          {/if}
-        {/if}
-
-      <!-- ===== neighbor section ===== -->
-      {:else if mainWindow.section === "neighbor"}
-        {#if !mainWindow.shared?.data?.neighbor}
-          <p class="p-3 text-[12px] text-neutral-400">No neighbor data</p>
-        {:else}
-          {@const nb = mainWindow.shared?.data?.neighbor}
-          {#if nb.summary}
-            <div class="px-3 py-2">
-              <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">Summary</p>
-              <div class="mt-1 space-y-1">
-                {#if nb.summary.unreadCount !== undefined}
-                  <div class="flex justify-between text-[12px]"><span class="text-neutral-500">unread</span><span class="text-neutral-800">{nb.summary.unreadCount}</span></div>
-                {/if}
-                {#if nb.summary.reachableCount !== undefined}
-                  <div class="flex justify-between text-[12px]"><span class="text-neutral-500">reachable</span><span class="text-neutral-800">{nb.summary.reachableCount}</span></div>
-                {/if}
-              </div>
-            </div>
-          {/if}
-          {#if nb.neighbors && nb.neighbors.length > 0}
-            <div class="px-3 py-2">
-              <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider">Neighbors</p>
-              {#each nb.neighbors as n}
-                <div class="mt-1.5">
-                  <div class="text-[12px] text-neutral-700">{n.displayName ?? n.nodeId}</div>
-                  <div class="flex gap-2 mt-0.5">
-                    {#if n.state}
-                      <span class="text-[11px] text-neutral-400">{n.state}</span>
-                    {/if}
-                    {#if n.latencyMs !== null && n.latencyMs !== undefined}
-                      <span class="text-[11px] text-neutral-400">{n.latencyMs}ms</span>
-                    {/if}
-                  </div>
-                </div>
-              {/each}
-            </div>
-          {:else}
-            <p class="p-3 text-[12px] text-neutral-400">No neighbors</p>
-          {/if}
-        {/if}
-      {/if}
-    </div>
-  </aside>
-
-  <!-- ============ MIDDLE PANEL ============ -->
-  <main class="flex flex-col border border-neutral-200 rounded-xl overflow-hidden">
-
-    <!-- header -->
-    <div class="px-3 pt-3 pb-2 border-b border-neutral-200 shrink-0">
-      <p class="text-[11px] leading-4 text-neutral-400 uppercase tracking-widest">Thread</p>
-      {#if mainWindow.loadState === "loading"}
-        <h2 class="text-[13px] leading-5 font-medium mt-0.5 text-neutral-400">Loading...</h2>
-      {:else if mainWindow.loadState === "error"}
-        <h2 class="text-[13px] leading-5 font-medium mt-0.5 text-red-500">Error</h2>
-      {:else}
-        <h2 class="text-[13px] leading-5 font-medium mt-0.5 truncate">{mainWindow.thread?.data?.thread?.title ?? mainWindow.selectedThreadId ?? "—"}</h2>
-      {/if}
-    </div>
-
-    <!-- meta chips -->
-    {#if mainWindow.thread?.data?.thread}
-      {@const thr = mainWindow.thread.data.thread}
-      <div class="flex gap-2 px-3 py-1.5 border-b border-neutral-100 shrink-0 overflow-x-auto">
-        {#if thr.writable !== undefined}
-          <span class="inline-flex items-center text-[11px] px-1.5 py-0.5 rounded shrink-0
-            {thr.writable ? 'bg-emerald-100 text-emerald-700' : 'bg-neutral-100 text-neutral-500'}">
-            {thr.writable ? "writable" : "readonly"}
-          </span>
-        {/if}
-        {#if thr.lastTurnAt}
-          <span class="inline-flex items-center text-[11px] text-neutral-400 shrink-0">{fmtDate(thr.lastTurnAt)}</span>
-        {/if}
-        {#if mainWindow.thread.data.workStatus?.recentEntries?.length}
-          <span class="inline-flex items-center text-[11px] text-neutral-400 shrink-0">
-            {mainWindow.thread.data.workStatus.recentEntries.length} status entries
-          </span>
-        {/if}
+      <div class="min-w-0 flex-1">
+        <p class="truncate text-[12px] italic text-[#7a8090]">
+          {mainWindow.selectedWorkspace || "workspace"} / {sectionLabel()} / {currentThreadTitle()}
+        </p>
       </div>
-    {/if}
+    </div>
 
-    <!-- section content -->
-    <div class="flex-1 overflow-y-auto">
+    <div class="flex h-full items-center justify-center px-4">
+      <div class="flex items-center gap-2 text-[11px] text-black/45">
+        <span>{runtimeSummaryLabel()}</span>
+        <span>·</span>
+        <span>线程已连接</span>
+      </div>
+    </div>
 
-      <!-- ===== workspace section: thread view ===== -->
-      {#if mainWindow.section === "workspace"}
-        {#if mainWindow.loadState === "loading"}
-          <div class="flex items-center justify-center h-full">
-            <p class="text-[13px] text-neutral-400">Loading thread...</p>
-          </div>
-        {:else if mainWindow.loadState === "error"}
-          <div class="flex items-center justify-center h-full">
-            <p class="text-[13px] text-red-500">Error: {mainWindow.loadingError}</p>
-          </div>
-        {:else if !mainWindow.thread?.data?.thread}
-          <div class="flex items-center justify-center h-full">
-            <p class="text-[13px] text-neutral-400">No thread selected</p>
-          </div>
-        {:else}
-          <!-- message list -->
-          <div class="p-3 space-y-3">
-            {#each mainWindow.thread.data.thread.messages ?? [] as msg, i}
-              <div class="space-y-1.5">
-                <!-- user bubble -->
-                {#if msg.user}
-                  <div class="flex flex-col items-end">
-                    <div class="max-w-[80%] rounded-xl rounded-tr-sm bg-neutral-800 text-white px-3 py-2">
-                      <p class="text-[12px] leading-5 whitespace-pre-wrap">{msg.user}</p>
-                    </div>
-                    <span class="text-[10px] text-neutral-400 mt-0.5 mr-1">user</span>
-                  </div>
-                {/if}
-                <!-- assistant bubble -->
-                {#if msg.assistant}
-                  <div class="flex flex-col items-start">
-                    <div class="max-w-[80%] rounded-xl rounded-tl-sm bg-neutral-100 text-neutral-900 px-3 py-2">
-                      <p class="text-[12px] leading-5 whitespace-pre-wrap">{msg.assistant}</p>
-                    </div>
-                    <span class="text-[10px] text-neutral-400 mt-0.5 ml-1">assistant</span>
-                  </div>
-                {/if}
-              </div>
-            {/each}
-          </div>
-          <!-- composer (writable thread only) -->
-          {#if mainWindow.thread.data.thread.writable}
-            {@const threadKey = buildThreadKey(mainWindow.selectedWorkspacePath, mainWindow.selectedThreadId)}
-            {@const isPending = pendingComposerThreads.has(threadKey) || isSubmitting}
-            {@const error = pendingComposerErrors.get(threadKey)}
-            <div class="mx-3 mb-3 p-3 border border-neutral-200 rounded-xl bg-white">
-              <!-- 等待态提示 -->
-              {#if isPending}
-                <p class="text-[12px] text-neutral-400 mb-2">Waiting for reply...</p>
-              {/if}
-              <!-- 错误提示 -->
-              {#if error}
-                <p class="text-[12px] text-red-500 mb-2">{error}</p>
-              {/if}
-              <!-- input + button -->
-              <div class="flex gap-2">
-                <input
-                  type="text"
-                  class="flex-1 px-3 py-2 text-[12px] border border-neutral-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-neutral-400 disabled:bg-neutral-50 disabled:text-neutral-400"
-                  placeholder="Type a message..."
-                  bind:value={composerInput}
-                  onkeydown={handleComposerKeydown}
-                  disabled={isPending}
-                />
+    <div class="flex h-full items-center justify-end gap-2 border-l border-black/8 px-3">
+      <button
+        type="button"
+        class="window-expand-icon inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
+        onclick={toggleRightPanel}
+        aria-label={isRightPanelCollapsed ? "展开右侧内容" : "收起右侧内容"}
+      >
+        <img
+          src={isRightPanelCollapsed ? arrowLeftLineIcon : arrowRightLineIcon}
+          alt=""
+          class="size-4 shrink-0 opacity-80"
+        />
+      </button>
+    </div>
+  </header>
+
+  <div class={workbenchGridClass()}>
+    {#if !isLeftPanelCollapsed}
+      <aside class="flex min-h-0 flex-col border-r border-black/8 bg-[#efefef]">
+          <div class="border-b border-black/6 px-3 py-3">
+            <nav class="space-y-1">
+              {#each SECTION_ITEMS as item}
                 <button
-                  class="px-4 py-2 text-[12px] font-medium bg-neutral-800 text-white rounded-lg hover:bg-neutral-700 disabled:bg-neutral-300 disabled:cursor-not-allowed transition-colors"
-                  onclick={submitComposer}
-                  disabled={isPending || !composerInput.trim()}
+                  type="button"
+                  class="flex w-full items-center justify-between rounded-[12px] px-2.5 py-2 text-left transition-colors {mainWindow.section === item.section
+                    ? 'bg-white text-[#1a1a1c] shadow-[0_1px_0_rgba(0,0,0,0.03)]'
+                    : 'text-black/60 hover:bg-white/70'}"
+                  onclick={() => switchSection(item.section)}
                 >
-                  Send
+                  <span class="flex items-center gap-2">
+                    <img src={item.icon} alt="" class="size-4 shrink-0 opacity-80" />
+                    <span class="text-[13px] font-semibold">{item.label}</span>
+                  </span>
+                  <span class="rounded-full bg-black/[0.04] px-2 py-0.5 text-[11px] text-black/45">
+                    {sectionCount(item.section)}
+                  </span>
                 </button>
-              </div>
+              {/each}
+            </nav>
+          </div>
+
+          <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+            <div class="mb-2 flex items-center justify-between">
+              <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                Workspaces
+              </p>
+              <span class="text-[11px] text-black/35">{workspaceItems().length}</span>
             </div>
-          {/if}
-        {/if}
 
-      <!-- ===== base section: org + runtime ===== -->
-      {:else if mainWindow.section === "base"}
-        {#if !mainWindow.shared?.data?.hall}
-          <div class="flex items-center justify-center h-full">
-            <p class="text-[13px] text-neutral-400">No hall data</p>
-          </div>
-        {:else}
-          {@const org = mainWindow.shared?.data?.hall?.org}
-          {@const rt = mainWindow.shared?.data?.hall?.runtime}
-          <div class="p-3 space-y-4">
-            <!-- org card -->
-            {#if org}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Organization</p>
-                <div class="space-y-1">
-                  {#if org.name}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">name</span><span class="text-neutral-800">{org.name}</span></div>
-                  {/if}
-                  {#if org.taxRegion}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">tax region</span><span class="text-neutral-800">{org.taxRegion}</span></div>
-                  {/if}
-                  {#if org.path}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">path</span><span class="text-neutral-800 truncate max-w-[160px]">{org.path}</span></div>
-                  {/if}
-                </div>
+            {#if workspaceItems().length === 0}
+              <div class="rounded-[14px] border border-dashed border-black/8 bg-white/70 px-3 py-4 text-[12px] text-black/40">
+                当前没有工作区。
               </div>
-            {/if}
-            <!-- runtime status -->
-            {#if rt}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Runtime</p>
-                <div class="space-y-1">
-                  {#if rt.appVersion}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">version</span><span class="text-neutral-800">{rt.appVersion}</span></div>
-                  {/if}
-                  {#if rt.summary}
-                    <div class="flex justify-between text-[12px]">
-                      <span class="text-neutral-500">status</span>
-                      <span class="inline-flex items-center text-[11px] px-1.5 py-0.5 rounded
-                        {rt.summary.status === 'ok' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
-                        {rt.summary.status ?? '?'}
-                      </span>
-                    </div>
-                    {#if rt.summary.warnings !== undefined}
-                      <div class="flex justify-between text-[12px]"><span class="text-neutral-500">warnings</span><span class="text-neutral-800">{rt.summary.warnings}</span></div>
-                    {/if}
-                    {#if rt.summary.errors !== undefined}
-                      <div class="flex justify-between text-[12px]"><span class="text-neutral-500">errors</span><span class="text-neutral-800">{rt.summary.errors}</span></div>
-                    {/if}
-                  {/if}
-                </div>
-              </div>
-            {/if}
-            <!-- categories -->
-            {#if rt?.categories && rt.categories.length > 0}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Categories</p>
-                <div class="space-y-1">
-                  {#each rt.categories as cat}
-                    <div class="flex items-center gap-2 text-[12px]">
-                      <span class="inline-block w-1.5 h-1.5 rounded-full shrink-0
-                        {cat.status === 'ok' ? 'bg-emerald-400' : cat.status === 'error' ? 'bg-red-400' : 'bg-amber-400'}"></span>
-                      <span class="text-neutral-500">{cat.name}</span>
-                      {#if cat.message}
-                        <span class="text-neutral-400 text-[11px] truncate">{cat.message}</span>
-                      {/if}
-                    </div>
-                  {/each}
-                </div>
-              </div>
-            {/if}
-          </div>
-        {/if}
-
-      <!-- ===== neighbor section ===== -->
-      {:else if mainWindow.section === "neighbor"}
-        {#if !mainWindow.shared?.data?.neighbor}
-          <div class="flex items-center justify-center h-full">
-            <p class="text-[13px] text-neutral-400">No neighbor data</p>
-          </div>
-        {:else}
-          {@const nb = mainWindow.shared?.data?.neighbor}
-          <div class="p-3 space-y-4">
-            <!-- self -->
-            {#if nb.self}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Self</p>
-                <div class="space-y-1">
-                  {#if nb.self.nodeId}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">nodeId</span><span class="text-neutral-800 truncate max-w-[160px]">{nb.self.nodeId}</span></div>
-                  {/if}
-                </div>
-              </div>
-            {/if}
-            <!-- mailbox -->
-            {#if nb.mailbox?.entries && nb.mailbox.entries.length > 0}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Mailbox</p>
-                {#each nb.mailbox.entries as entry}
-                  <div class="flex items-start gap-2 py-1.5 border-b border-neutral-100 last:border-0">
-                    <span class="inline-block w-1.5 h-1.5 rounded-full mt-1 shrink-0
-                      {entry.unread ? 'bg-blue-400' : 'bg-neutral-300'}"></span>
-                    <div class="min-w-0">
-                      <div class="flex gap-1.5 items-baseline">
-                        <span class="text-[12px] text-neutral-700 truncate">{entry.summary ?? entry.type ?? '—'}</span>
-                        {#if entry.direction}
-                          <span class="text-[11px] text-neutral-400 shrink-0">{entry.direction}</span>
-                        {/if}
+            {:else}
+              <div class="space-y-1.5">
+                {#each workspaceItems() as workspace}
+                  <div class="overflow-hidden rounded-[14px] border transition-colors {workspace.name === mainWindow.selectedWorkspace
+                    ? 'border-black/10 bg-white'
+                    : 'border-transparent bg-white/65 hover:border-black/8 hover:bg-white'}">
+                    <button
+                      type="button"
+                      class="w-full px-3 py-2.5 text-left"
+                      onclick={() => void selectWorkspace(workspace)}
+                    >
+                      <div class="flex items-start justify-between gap-3">
+                        <div class="min-w-0">
+                          <p class="truncate text-[13px] font-semibold text-[#1a1a1c]">{workspace.name}</p>
+                          <p class="mt-1 truncate text-[11px] text-black/40">{workspace.path}</p>
+                        </div>
+                        <span class="rounded-full bg-black/[0.04] px-2 py-0.5 text-[11px] text-black/45">
+                          {workspace.threads.length}
+                        </span>
                       </div>
-                      {#if entry.at}
-                        <span class="text-[11px] text-neutral-400">{fmtDate(entry.at)}</span>
-                      {/if}
-                    </div>
+                    </button>
+
+                    {#if workspace.name === mainWindow.selectedWorkspace && workspace.threads.length > 0}
+                      <div class="px-2.5 pb-2.5">
+                        <div class="space-y-1 rounded-[12px] bg-[#f5f5f6] p-1.5">
+                          {#each workspace.threads.slice(0, 8) as thread}
+                            <button
+                              type="button"
+                              class="flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-left text-[12px] transition-colors {thread.threadId === mainWindow.selectedThreadId
+                                ? 'bg-white font-medium text-[#1a1a1c]'
+                                : 'text-black/55 hover:bg-white/70 hover:text-[#1a1a1c]'}"
+                              onclick={() => void selectThread(workspace, thread.threadId)}
+                            >
+                              <span class="truncate">{thread.title || thread.threadId}</span>
+                            </button>
+                          {/each}
+                        </div>
+                      </div>
+                    {/if}
                   </div>
                 {/each}
               </div>
             {/if}
           </div>
-        {/if}
-      {/if}
-    </div>
-  </main>
 
-  <!-- ============ RIGHT PANEL: Observer Rail ============ -->
-  <aside class="flex flex-col border border-neutral-200 rounded-xl overflow-hidden">
+          <div class="border-t border-black/6 px-3 py-2.5">
+            <button
+              type="button"
+              class="flex h-9 w-full items-center gap-2 rounded-[12px] px-2.5 text-[12px] font-semibold text-black/60 transition hover:bg-white hover:text-[#1a1a1c]"
+              onclick={() => void openSettingsWindow()}
+            >
+              <img src={settingsLineIcon} alt="" class="size-4 shrink-0 opacity-75" />
+              <span>设置</span>
+            </button>
+          </div>
+      </aside>
+    {/if}
 
-    <!-- header -->
-    <div class="px-3 pt-3 pb-2 border-b border-neutral-200 shrink-0">
-      <p class="text-[11px] leading-4 text-neutral-400 uppercase tracking-widest">Rail</p>
-      <h2 class="text-[13px] leading-5 font-medium mt-0.5">Observer</h2>
-    </div>
-
-    <!-- content -->
-    <div class="flex-1 overflow-y-auto">
-
-      <!-- ===== workspace: profile + capabilities + thread status ===== -->
-      {#if mainWindow.section === "workspace"}
-        <div class="divide-y divide-neutral-100">
-
-          <!-- Profile -->
-          {#if mainWindow.shared?.data?.profile}
-            {@const prof = mainWindow.shared?.data?.profile}
-            {@const sk = observerSectionKey("profile")}
-            <div>
-              <button
-                class="w-full flex justify-between items-center px-3 py-2 text-[11px] font-medium text-neutral-500 uppercase tracking-wider hover:bg-neutral-50"
-                onclick={() => toggleSection(sk)}
-              >
-                <span>Profile</span>
-                <span class="text-neutral-400">{isCollapsed(sk) ? "+" : "−"}</span>
-              </button>
-              {#if !isCollapsed(sk)}
-                <div class="px-3 pb-2 space-y-1">
-                  {#if prof.profile?.name}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">name</span><span class="text-neutral-800">{prof.profile.name}</span></div>
-                  {/if}
-                  {#if prof.memory?.enabled !== undefined}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">memory</span>
-                      <span class="text-[11px] px-1.5 py-0.5 rounded {prof.memory.enabled ? 'bg-emerald-100 text-emerald-700' : 'bg-neutral-100 text-neutral-500'}">
-                        {prof.memory.enabled ? "on" : "off"}
-                      </span>
-                    </div>
-                  {/if}
-                  {#if prof.soul?.path}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">soul</span><span class="text-neutral-800 truncate max-w-[140px] text-[11px]">{prof.soul.path}</span></div>
-                  {/if}
-                </div>
-              {/if}
+    <main class="flex min-h-0 flex-col bg-white">
+      <div class="border-b border-black/8 bg-white px-5 py-4">
+          <div class="flex items-start justify-between gap-4">
+            <div class="min-w-0">
+              <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-black/35">
+                {sectionLabel()}
+              </p>
+              <h1 class="mt-1 truncate text-[18px] font-semibold tracking-[-0.01em] text-[#161618]">
+                {currentThreadTitle()}
+              </h1>
+              <p class="mt-1 truncate text-[12px] text-black/42">
+                {mainWindow.selectedWorkspacePath || "未选择工作区"}
+              </p>
             </div>
-          {/if}
 
-          <!-- Capabilities -->
-          {#if mainWindow.shared?.data?.capabilities?.capabilities && mainWindow.shared?.data?.capabilities?.capabilities.length > 0}
-            {@const caps = mainWindow.shared?.data?.capabilities}
-            {@const sk = observerSectionKey("capabilities")}
-            <div>
-              <button
-                class="w-full flex justify-between items-center px-3 py-2 text-[11px] font-medium text-neutral-500 uppercase tracking-wider hover:bg-neutral-50"
-                onclick={() => toggleSection(sk)}
-              >
-                <span>Capabilities</span>
-                <span class="text-neutral-400">{isCollapsed(sk) ? "+" : "−"}</span>
-              </button>
-              {#if !isCollapsed(sk)}
-                <div class="px-3 pb-2 space-y-2">
-                  {#each caps.capabilities ?? [] as cap}
-                    <div class="space-y-0.5">
-                      <div class="flex justify-between items-baseline">
-                        <span class="text-[12px] text-neutral-700">{cap.title ?? cap.id ?? "—"}</span>
-                        <span class="text-[11px] px-1 py-0.5 rounded shrink-0 ml-1
-                          {cap.configured ? 'bg-emerald-100 text-emerald-700' : 'bg-neutral-100 text-neutral-500'}">
-                          {cap.configured ? "on" : "off"}
-                        </span>
+            {#if mainWindow.thread?.data?.thread}
+              {@const threadData = mainWindow.thread.data.thread}
+              <div class="flex flex-col items-end gap-2 text-[11px] text-black/45">
+                <span class="rounded-full border border-black/8 bg-[#f4f4f5] px-2.5 py-1 font-medium text-[#5f6678]">
+                  {threadData.writable ? "writable" : "readonly"}
+                </span>
+                {#if threadData.lastTurnAt}
+                  <span>{fmtDate(threadData.lastTurnAt)}</span>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        </div>
+
+      <div class="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-5">
+          {#if mainWindow.loadState === "loading"}
+            <div class="flex h-full items-center justify-center">
+              <p class="text-[13px] text-black/40">正在加载线程工作台…</p>
+            </div>
+          {:else if mainWindow.loadState === "error"}
+            <div class="flex h-full items-center justify-center">
+              <div class="rounded-[16px] border border-red-200 bg-red-50 px-4 py-3 text-[13px] text-red-600">
+                {mainWindow.loadingError}
+              </div>
+            </div>
+          {:else if !mainWindow.thread?.data?.thread}
+            <div class="flex h-full items-center justify-center">
+              <div class="rounded-[18px] border border-dashed border-black/8 bg-white px-5 py-6 text-center">
+                <p class="text-[13px] font-semibold text-[#1a1a1c]">当前没有线程</p>
+                <p class="mt-1 text-[12px] text-black/42">先从左侧工作区选择一个线程。</p>
+              </div>
+            </div>
+          {:else}
+            <div class="mx-auto flex max-w-[760px] flex-col gap-4">
+              {#each mainWindow.thread.data.thread.messages ?? [] as message, index}
+                <div class="space-y-2">
+                  <div class="text-[10px] uppercase tracking-[0.16em] text-black/28">
+                    turn {index + 1}
+                  </div>
+
+                  {#if message.user}
+                    <div class="flex justify-end">
+                      <div class="max-w-[82%] rounded-[18px] rounded-tr-[6px] bg-[#f0f1f4] px-4 py-3 text-[13px] leading-6 text-[#171719] shadow-[0_10px_24px_rgba(15,23,42,0.04)]">
+                        <p class="whitespace-pre-wrap">{message.user}</p>
                       </div>
-                      {#if cap.source}
-                        <div class="flex justify-between text-[11px]"><span class="text-neutral-400">source</span><span class="text-neutral-500 truncate max-w-[140px]">{cap.source}</span></div>
-                      {/if}
-                      {#if cap.model}
-                        <div class="flex justify-between text-[11px]"><span class="text-neutral-400">model</span><span class="text-neutral-500">{cap.model}</span></div>
-                      {/if}
                     </div>
-                  {/each}
-                </div>
-              {/if}
-            </div>
-          {/if}
+                  {/if}
 
-          <!-- Thread Status -->
-          {#if mainWindow.thread?.data}
-            {@const thr = mainWindow.thread.data}
-            {@const sk = observerSectionKey("thread-status")}
-            <div>
-              <button
-                class="w-full flex justify-between items-center px-3 py-2 text-[11px] font-medium text-neutral-500 uppercase tracking-wider hover:bg-neutral-50"
-                onclick={() => toggleSection(sk)}
-              >
-                <span>Thread Status</span>
-                <span class="text-neutral-400">{isCollapsed(sk) ? "+" : "−"}</span>
-              </button>
-              {#if !isCollapsed(sk)}
-                <div class="px-3 pb-2 space-y-1">
-                  <div class="flex justify-between text-[12px]"><span class="text-neutral-500">threadId</span><span class="text-neutral-800 truncate max-w-[140px] text-[11px]">{thr.threadId ?? "—"}</span></div>
-                  <div class="flex justify-between text-[12px]"><span class="text-neutral-500">messages</span><span class="text-neutral-800">{thr.thread?.messages?.length ?? 0}</span></div>
-                  <div class="flex justify-between text-[12px]"><span class="text-neutral-500">schedules</span><span class="text-neutral-800">{thr.schedules?.length ?? 0}</span></div>
-                  <div class="flex justify-between text-[12px]"><span class="text-neutral-500">status entries</span><span class="text-neutral-800">{thr.workStatus?.recentEntries?.length ?? 0}</span></div>
+                  {#if message.assistant}
+                    <div class="flex justify-start">
+                      <div class="max-w-[82%] rounded-[18px] rounded-tl-[6px] bg-white px-4 py-3 text-[13px] leading-6 text-[#171719] shadow-[0_10px_24px_rgba(15,23,42,0.05)]">
+                        <p class="whitespace-pre-wrap">{message.assistant}</p>
+                      </div>
+                    </div>
+                  {/if}
                 </div>
-              {/if}
+              {/each}
             </div>
           {/if}
         </div>
 
-      <!-- ===== base: runtime status + categories ===== -->
-      {:else if mainWindow.section === "base"}
-        {#if !mainWindow.shared?.data?.hall?.runtime}
-          <p class="p-3 text-[12px] text-neutral-400">No runtime data</p>
-        {:else}
-          {@const rt = mainWindow.shared?.data?.hall?.runtime}
-          <div class="px-3 py-2 space-y-3">
-            {#if rt.summary}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Runtime Summary</p>
-                <div class="space-y-1">
-                  <div class="flex justify-between text-[12px]">
-                    <span class="text-neutral-500">status</span>
-                    <span class="inline-flex items-center text-[11px] px-1.5 py-0.5 rounded
-                      {rt.summary.status === 'ok' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}">
-                      {rt.summary.status ?? '?'}
-                    </span>
-                  </div>
-                  {#if rt.summary.warnings !== undefined}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">warnings</span><span class="text-neutral-800">{rt.summary.warnings}</span></div>
-                  {/if}
-                  {#if rt.summary.errors !== undefined}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">errors</span><span class="text-neutral-800">{rt.summary.errors}</span></div>
-                  {/if}
-                </div>
+      {#if mainWindow.thread?.data?.thread?.writable}
+        {@const threadKey = buildThreadKey(mainWindow.selectedWorkspacePath, mainWindow.selectedThreadId)}
+        {@const isPending = pendingComposerThreads.has(threadKey) || isSubmitting}
+        {@const composerError = pendingComposerErrors.get(threadKey)}
+        <div class="border-t border-black/8 bg-white px-5 py-3">
+          <div class="mx-auto flex max-w-[760px] items-end gap-3 rounded-[14px] border border-black/8 bg-[#fbfbfc] px-3 py-2.5">
+            <div class="min-w-0 flex-1">
+              {#if isPending}
+                <p class="mb-1 text-[12px] text-black/42">正在等待回复…</p>
+              {/if}
+              {#if composerError}
+                <p class="mb-1 text-[12px] text-red-500">{composerError}</p>
+              {/if}
+
+              <textarea
+                class="min-h-[72px] w-full resize-none bg-transparent text-[13px] leading-6 text-[#171719] outline-none placeholder:text-black/28 disabled:text-black/30"
+                placeholder="在这里输入消息，按下 ⌘↩ 发送"
+                bind:value={composerInput}
+                onkeydown={handleComposerKeydown}
+                disabled={isPending}
+              ></textarea>
+
+              <div class="mt-1 flex items-center gap-2 text-[11px] text-black/38">
+                <span>{mainWindow.selectedWorkspace || "未选工作区"}</span>
+                <span>·</span>
+                <span class="truncate">{mainWindow.selectedThreadId || "未选线程"}</span>
               </div>
-            {/if}
-            {#if rt.categories && rt.categories.length > 0}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Categories</p>
-                <div class="space-y-1">
-                  {#each rt.categories as cat}
-                    <div class="flex items-center gap-2 text-[12px]">
-                      <span class="inline-block w-1.5 h-1.5 rounded-full shrink-0
-                        {cat.status === 'ok' ? 'bg-emerald-400' : cat.status === 'error' ? 'bg-red-400' : 'bg-amber-400'}"></span>
-                      <span class="text-neutral-500 truncate">{cat.name}</span>
-                      {#if cat.message}
-                        <span class="text-neutral-400 text-[11px] truncate">{cat.message}</span>
+            </div>
+
+            <button
+              type="button"
+              class="inline-flex h-8 shrink-0 items-center rounded-full bg-[#111214] px-3.5 text-[12px] font-semibold text-white transition hover:bg-[#27282c] disabled:bg-black/18 disabled:text-white/80"
+              onclick={() => void submitComposer()}
+              disabled={isPending || !composerInput.trim()}
+            >
+              发送
+            </button>
+          </div>
+        </div>
+      {:else if mainWindow.thread?.data?.thread}
+        <div class="border-t border-black/8 bg-white px-5 py-4">
+          <div class="mx-auto max-w-[760px] text-[12px] text-black/42">
+            当前线程为只读，composer 已关闭。
+          </div>
+        </div>
+      {/if}
+    </main>
+
+    {#if !isRightPanelCollapsed}
+      <aside class="flex min-h-0 flex-col border-l border-black/8 bg-[#fafafa]">
+          <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+            {#if mainWindow.section === "workspace"}
+              {@const workspaceInfoKey = observerSectionKey("workspace-info")}
+              {@const threadInfoKey = observerSectionKey("thread-info")}
+              {@const activeWorkspace = selectedWorkspaceItem()}
+              {@const statusEntries = recentStatusEntries()}
+              <div class="space-y-3">
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(workspaceInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        当前工作区
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        {mainWindow.selectedWorkspace || "未选择"}
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(workspaceInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(workspaceInfoKey)}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="space-y-3 text-[12px]">
+                        <div class="space-y-1">
+                          <div class="text-black/38">路径</div>
+                          <div class="flex items-center gap-2">
+                            <p class="min-w-0 flex-1 truncate text-[#1a1a1c]">
+                              {mainWindow.selectedWorkspacePath || "—"}
+                            </p>
+                            {#if mainWindow.selectedWorkspacePath}
+                              <button
+                                type="button"
+                                class="inline-flex size-7 items-center justify-center rounded-[9px] border border-black/8 bg-white transition hover:bg-black/[0.03]"
+                                onclick={() => void openPathInFinder(mainWindow.selectedWorkspacePath)}
+                                aria-label="在 Finder 中打开工作区"
+                              >
+                                <img src={finderLineIcon} alt="" class="size-4 shrink-0 opacity-75" />
+                              </button>
+                            {/if}
+                          </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2">
+                          <div class="border border-black/6 bg-white px-3 py-2.5">
+                            <p class="text-black/38">线程</p>
+                            <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                              {activeWorkspace?.threads.length ?? 0}
+                            </p>
+                          </div>
+                          <div class="border border-black/6 bg-white px-3 py-2.5">
+                            <p class="text-black/38">能力</p>
+                            <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                              {currentCapabilityCount()}
+                            </p>
+                          </div>
+                          <div class="border border-black/6 bg-white px-3 py-2.5">
+                            <p class="text-black/38">能力包</p>
+                            <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                              {currentPackCount()}
+                            </p>
+                          </div>
+                          <div class="border border-black/6 bg-white px-3 py-2.5">
+                            <p class="text-black/38">记忆</p>
+                            <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                              {mainWindow.shared?.data?.profile?.memory?.enabled ? "启用中" : "关闭"}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  {/if}
+                </section>
+
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(threadInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        当前线程
+                      </p>
+                      <p class="mt-1 truncate text-[13px] font-semibold text-[#1a1a1c]">
+                        {currentThreadTitle()}
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(threadInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(threadInfoKey)}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="grid grid-cols-2 gap-2 text-[12px]">
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">状态</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.thread?.data?.thread?.writable ? "可写" : "只读"}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">消息</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.thread?.data?.thread?.messages?.length ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">定时任务</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.thread?.data?.schedules?.length ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">最近更新</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {fmtDate(mainWindow.thread?.data?.thread?.lastTurnAt)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {#if statusEntries.length > 0}
+                        <div class="mt-3 space-y-2">
+                          <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                            最近事件
+                          </p>
+                          {#each statusEntries as entry}
+                            <div class="border border-black/6 bg-white px-3 py-2.5 text-[12px] leading-5 text-[#1a1a1c]">
+                              {entry}
+                            </div>
+                          {/each}
+                        </div>
                       {/if}
                     </div>
-                  {/each}
-                </div>
+                  {/if}
+                </section>
               </div>
-            {/if}
-          </div>
-        {/if}
+            {:else if mainWindow.section === "base"}
+              {@const runtimeInfoKey = observerSectionKey("runtime-info")}
+              {@const packInfoKey = observerSectionKey("pack-info")}
+              <div class="space-y-3">
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(runtimeInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        Runtime
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        {runtimeSummaryLabel()}
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(runtimeInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
 
-      <!-- ===== neighbor: self + neighbor summary ===== -->
-      {:else if mainWindow.section === "neighbor"}
-        {#if !mainWindow.shared?.data?.neighbor}
-          <p class="p-3 text-[12px] text-neutral-400">No neighbor data</p>
-        {:else}
-          {@const nb = mainWindow.shared?.data?.neighbor}
-          <div class="px-3 py-2 space-y-3">
-            {#if nb.self}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Self</p>
-                <div class="space-y-1">
-                  {#if nb.self.nodeId}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">nodeId</span><span class="text-neutral-800 truncate max-w-[160px] text-[11px]">{nb.self.nodeId}</span></div>
+                  {#if !isCollapsed(runtimeInfoKey)}
+                    {@const runtime = mainWindow.shared?.data?.hall?.runtime}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="grid grid-cols-2 gap-2 text-[12px]">
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">版本</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {runtime?.appVersion ?? "—"}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">状态</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {runtime?.summary?.status ?? "—"}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">告警</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {runtime?.summary?.warnings ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">错误</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {runtime?.summary?.errors ?? 0}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
                   {/if}
-                </div>
+                </section>
+
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(packInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        Base
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        当前基座信息
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(packInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(packInfoKey)}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="grid grid-cols-3 gap-2 text-[12px]">
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">Builtin</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.shared?.data?.hall?.packs?.builtin?.length ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">User</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.shared?.data?.hall?.packs?.user?.length ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">Sites</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.shared?.data?.hall?.sites?.length ?? 0}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  {/if}
+                </section>
               </div>
-            {/if}
-            {#if nb.summary}
-              <div>
-                <p class="text-[11px] font-medium text-neutral-500 uppercase tracking-wider mb-1.5">Summary</p>
-                <div class="space-y-1">
-                  {#if nb.summary.unreadCount !== undefined}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">unread</span><span class="text-neutral-800">{nb.summary.unreadCount}</span></div>
+            {:else}
+              {@const neighborInfoKey = observerSectionKey("neighbor-info")}
+              {@const mailboxInfoKey = observerSectionKey("mailbox-info")}
+              {@const mailboxEntries = recentMailboxEntries()}
+              <div class="space-y-3">
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(neighborInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        邻居状态
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        当前工作区邻居
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(neighborInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(neighborInfoKey)}
+                    {@const neighbor = mainWindow.shared?.data?.neighbor}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="grid grid-cols-2 gap-2 text-[12px]">
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">reachable</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {neighbor?.summary?.reachableCount ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">unread</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {neighbor?.summary?.unreadCount ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">neighbors</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {neighbor?.neighbors?.length ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">last msg</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {fmtDate(neighbor?.summary?.lastMessageAt)}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
                   {/if}
-                  {#if nb.summary.reachableCount !== undefined}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">reachable</span><span class="text-neutral-800">{nb.summary.reachableCount}</span></div>
+                </section>
+
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(mailboxInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        Mailbox
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        最近消息
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(mailboxInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(mailboxInfoKey)}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      {#if mailboxEntries.length > 0}
+                        <div class="space-y-2">
+                          {#each mailboxEntries as entry}
+                            <div class="border border-black/6 bg-white px-3 py-2.5 text-[12px] leading-5 text-[#1a1a1c]">
+                              {entry}
+                            </div>
+                          {/each}
+                        </div>
+                      {:else}
+                        <div class="border border-black/6 bg-white px-3 py-2.5 text-[12px] text-black/42">
+                          暂无邻居消息。
+                        </div>
+                      {/if}
+                    </div>
                   {/if}
-                  {#if nb.summary.lastMessageAt}
-                    <div class="flex justify-between text-[12px]"><span class="text-neutral-500">last msg</span><span class="text-neutral-800 text-[11px]">{fmtDate(nb.summary.lastMessageAt)}</span></div>
-                  {/if}
-                </div>
+                </section>
               </div>
             {/if}
           </div>
-        {/if}
-      {/if}
-    </div>
-  </aside>
+      </aside>
+    {/if}
+  </div>
 </div>

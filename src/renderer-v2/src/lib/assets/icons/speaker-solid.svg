@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>speaker-solid</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/speaker-solid" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd">
+        <use fill-opacity="0" fill="#000000" xlink:href="#path-1"></use>
+        <g id="Graphic" stroke-width="1">
+            <g id="Group">
+                <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+                <path d="M10,5.33333333 C10.8393528,5.96284794 11.3333333,6.95080899 11.3333333,8 C11.3333333,9.04919101 10.8393528,10.0371521 10,10.6666667" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M11.8,3.33333333 C13.2095879,4.47245241 14.0287638,6.18767264 14.0287638,8 C14.0287638,9.81232736 13.2095879,11.5275476 11.8,12.6666667" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M4,10 L2.66666667,10 C2.29847683,10 2,9.70152317 2,9.33333333 L2,6.66666667 C2,6.29847683 2.29847683,6 2.66666667,6 L4,6 L6.33333333,3 C6.45373006,2.76614677 6.72663983,2.65498577 6.97616825,2.73816191 C7.22569667,2.82133805 7.37732789,3.07401272 7.33333333,3.33333333 L7.33333333,12.6666667 C7.37732789,12.9259873 7.22569667,13.178662 6.97616825,13.2618381 C6.72663983,13.3450142 6.45373006,13.2338532 6.33333333,13 L4,10" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+            </g>
+        </g>
+    </g>
+</svg>

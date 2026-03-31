@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>music-solid</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/music-solid" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd">
+        <use fill-opacity="0" fill="#000000" xlink:href="#path-1"></use>
+        <g id="Graphic" stroke-width="1">
+            <g id="Group">
+                <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+                <path d="M2,11.3333333 C2,12.4379028 2.8954305,13.3333333 4,13.3333333 C5.1045695,13.3333333 6,12.4379028 6,11.3333333 C6,10.2287638 5.1045695,9.33333333 4,9.33333333 C2.8954305,9.33333333 2,10.2287638 2,11.3333333" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M8.66666667,11.3333333 C8.66666667,12.4379028 9.56209717,13.3333333 10.6666667,13.3333333 C11.7712362,13.3333333 12.6666667,12.4379028 12.6666667,11.3333333 C12.6666667,10.2287638 11.7712362,9.33333333 10.6666667,9.33333333 C9.56209717,9.33333333 8.66666667,10.2287638 8.66666667,11.3333333" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <polyline id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round" points="6 11.3333333 6 2.66666667 12.6666667 2.66666667 12.6666667 11.3333333"></polyline>
+                <line x1="6" y1="5.33333333" x2="12.6666667" y2="5.33333333" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></line>
+            </g>
+        </g>
+    </g>
+</svg>

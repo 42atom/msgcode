@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>folder-solid</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/folder-solid" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd">
+        <use fill-opacity="0" fill="#000000" xlink:href="#path-1"></use>
+        <g id="Graphic" stroke-width="1">
+            <g id="Group">
+                <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+                <path d="M6,2 C6.14653227,2 6.28898671,2.04825376 6.40533333,2.13733333 L6.472,2.19533333 L8.276,4 L12.6666667,4 C13.7257051,3.99994101 14.6012031,4.82545232 14.6633333,5.88266667 L14.6666667,6 L14.6666667,11.3333333 C14.6666667,12.3923717 13.8412144,13.2678697 12.784,13.33 L12.6666667,13.3333333 L3.33333333,13.3333333 C2.27429493,13.3333333 1.39879692,12.507881 1.33666667,11.4506667 L1.33333333,11.3333333 L1.33333333,4 C1.33333333,2.94096159 2.15878565,2.06546358 3.216,2.00333333 L3.33333333,2 L6,2 L6,2 Z" id="Path" fill="#000000"></path>
+            </g>
+        </g>
+    </g>
+</svg>

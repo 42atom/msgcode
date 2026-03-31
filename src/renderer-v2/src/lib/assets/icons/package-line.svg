@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>package-line</title>
+    <g id="icon/package-line" stroke="none" fill="none" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M1.33333333,11.3333333 L10.9333333,11.3333333 C11.6034679,11.3335835 12.2291922,10.9981953 12.6,10.44 L14.6666667,7.33333333 L10.5133333,7.33333333 C10.1729173,7.3337845 9.83573587,7.39941041 9.52,7.52666667 L7.14666667,8.47333333 C6.83093079,8.60058959 6.49374939,8.6662155 6.15333333,8.66666667 L2.33333333,8.66666667 L1.33333333,11.3333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="4" y1="8.66666667" x2="5" y2="5.33333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <polyline id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round" points="4 5.33333333 9.33333333 5.33333333 10.6666667 7.33333333"></polyline>
+        </g>
+    </g>
+</svg>

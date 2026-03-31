@@ -1,28 +1,39 @@
 import { describe, expect, it } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
+  createThreadSurfaceIpcWhitelist,
+  installThreadSurfaceBridge,
+  buildBootstrapPreloadModuleUrl,
+} from "../src/electron/preload.cts";
+import {
+  buildElectronWebPreferences,
+  applyElectronDebugSwitches,
   bindThreadUpdatePush,
-  buildRendererHtml,
+  resolveElectronCliNodePath,
+  buildRendererV2RouteUrl,
+  resolveElectronRemoteDebugPort,
   resolveElectronRuntimePaths,
   resolveRendererV2BuildPath,
   runSendThreadInput,
   runSetWorkspaceMemoryEnabled,
   runShowPathInFinder,
 } from "../src/electron/main.js";
-import { createThreadSurfaceIpcWhitelist } from "../src/electron/preload.js";
 import {
+  getOpenSettingsWindowChannel,
+  getPatchGlobalSettingsChannel,
   getSetWorkspaceMemoryEnabledChannel,
   getShowPathInFinderChannel,
   getThreadSurfaceReadChannel,
   getSendThreadInputChannel,
   getThreadUpdateChannel,
 } from "../src/electron/thread-surface-bridge.js";
-import { bootstrapThreadSurface } from "../src/electron/renderer.js";
 
 describe("electron runtime bootstrap slice", () => {
-  it("resolves preload and renderer entry from main module path", () => {
+  it("resolves preload path from main module path", () => {
     const paths = resolveElectronRuntimePaths("file:///tmp/msgcode/dist/electron/main.js");
-    expect(paths.preloadPath).toBe("/tmp/msgcode/dist/electron/preload.js");
-    expect(paths.rendererEntryUrl).toBe("file:///tmp/msgcode/dist/electron/renderer.js");
+    expect(paths.preloadPath).toBe("/tmp/msgcode/dist/electron/preload.cjs");
   });
 
   it("resolves renderer-v2 production build from runtime dist sibling", () => {
@@ -30,42 +41,151 @@ describe("electron runtime bootstrap slice", () => {
     expect(buildPath).toBe("/tmp/msgcode/dist/renderer-v2/build/index.html");
   });
 
-  it("builds a renderer shell that only loads a module entry", () => {
-    const html = buildRendererHtml("file:///tmp/msgcode/dist/electron/renderer.js");
-    expect(html).toContain('<div id="app-root"></div>');
-    expect(html).toContain('<script type="module" src="file:///tmp/msgcode/dist/electron/renderer.js"></script>');
+  it("builds renderer-v2 route urls for popup windows and main windows from the same contract", () => {
+    const originalDev = process.env.MSGCODE_RENDERER_V2_DEV;
+
+    delete process.env.MSGCODE_RENDERER_V2_DEV;
+    expect(buildRendererV2RouteUrl("file:///tmp/msgcode/dist/electron/main.js", "/settings")).toBe(
+      "file:///tmp/msgcode/dist/renderer-v2/build/index.html#/settings",
+    );
+
+    process.env.MSGCODE_RENDERER_V2_DEV = "1";
+    expect(buildRendererV2RouteUrl("file:///tmp/msgcode/dist/electron/main.js", "/settings/workspace")).toBe(
+      "http://localhost:5173/#/settings/workspace",
+    );
+
+    process.env.MSGCODE_RENDERER_V2_DEV = originalDev;
   });
 
-  it("keeps the runtime shell free of business bridge assertions", () => {
-    const html = buildRendererHtml("file:///tmp/msgcode/dist/electron/renderer.js");
-    expect(html).not.toContain("workspace-tree");
-    expect(html).not.toContain("thread-rail");
-  });
-
-  it("boots the readonly thread surface into a renderer document", () => {
-    const writes: string[] = [];
-    const documentLike = {
-      open() {
-        writes.push("<open>");
-      },
-      write(content: string) {
-        writes.push(content);
-      },
-      close() {
-        writes.push("<close>");
-      },
+  it("keeps root build scripts aligned with the renderer-v2 production contract", () => {
+    const packageJsonPath = path.join(process.cwd(), "package.json");
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as {
+      scripts?: Record<string, string>;
     };
 
-    bootstrapThreadSurface(documentLike);
+    expect(packageJson.scripts?.["build:renderer-v2"]).toBe("npm --prefix src/renderer-v2 run build");
+    expect(packageJson.scripts?.["build:runtime"]).toContain("npm run build:renderer-v2");
+    expect(packageJson.scripts?.["electron:dev"]).toBe(
+      "MSGCODE_ELECTRON_REMOTE_DEBUG_PORT=9222 sh -c 'npm run build:runtime && electron dist/electron/main.js'",
+    );
+  });
 
-    expect(writes[0]).toBe("<open>");
-    expect(writes[2]).toBe("<close>");
-    expect(writes[1]).toContain('data-surface-slot="workspace-tree"');
-    expect(writes[1]).toContain('class="left-panel"');
-    expect(writes[1]).toContain('class="middle-panel"');
-    expect(writes[1]).toContain('class="right-panel"');
-    expect(writes[1]).toContain('data-bridge-entry="window.msgcodeThreadSurface.runCommand"');
-    expect(writes[1]).toContain('href="#settings"');
+  it("only appends electron remote debugging when the env contract asks for it", () => {
+    expect(resolveElectronRemoteDebugPort({})).toBeNull();
+    expect(resolveElectronRemoteDebugPort({
+      MSGCODE_ELECTRON_REMOTE_DEBUG_PORT: "9222",
+    } as NodeJS.ProcessEnv)).toBe("9222");
+
+    const appended: Array<{ name: string; value?: string }> = [];
+    applyElectronDebugSwitches({
+      commandLine: {
+        appendSwitch(name, value) {
+          appended.push({ name, value });
+        },
+      },
+    }, {
+      MSGCODE_ELECTRON_REMOTE_DEBUG_PORT: "9222",
+    } as NodeJS.ProcessEnv);
+
+    expect(appended).toEqual([
+      { name: "remote-debugging-port", value: "9222" },
+    ]);
+  });
+
+  it("prefers bundled or npm-provided node binaries for Electron CLI bridges", () => {
+    const fakeNodeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-npm-node-"));
+    const fakeNodePath = path.join(fakeNodeRoot, "node");
+    fs.writeFileSync(fakeNodePath, "");
+
+    expect(resolveElectronCliNodePath({
+      env: {
+        npm_node_execpath: fakeNodePath,
+      } as NodeJS.ProcessEnv,
+      execPath: "/Applications/Electron.app/Contents/MacOS/Electron",
+      isElectron: true,
+    })).toBe(fakeNodePath);
+
+    const runtimeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-node-"));
+    const bundledNodePath = path.join(runtimeRoot, "node", "bin", "node");
+    fs.mkdirSync(path.dirname(bundledNodePath), { recursive: true });
+    fs.writeFileSync(bundledNodePath, "");
+
+    try {
+      expect(resolveElectronCliNodePath({
+        env: {
+          MSGCODE_RUNTIME_ROOT: runtimeRoot,
+        } as NodeJS.ProcessEnv,
+        execPath: "/Applications/Electron.app/Contents/MacOS/Electron",
+        isElectron: true,
+      })).toBe(bundledNodePath);
+    } finally {
+      fs.rmSync(fakeNodeRoot, { recursive: true, force: true });
+      fs.rmSync(runtimeRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("fails loudly when Electron CLI bridges have no node contract", () => {
+    expect(() => resolveElectronCliNodePath({
+      env: {} as NodeJS.ProcessEnv,
+      execPath: "/Applications/Electron.app/Contents/MacOS/Electron",
+      isElectron: true,
+    })).toThrow(
+      "Electron runtime requires a Node binary for CLI commands",
+    );
+  });
+
+  it("exposes the thread-surface bridge before the preload module settles", async () => {
+    const exposed: Array<{ name: string; api: unknown }> = [];
+    const invoked: Array<{ channel: string; request: unknown }> = [];
+
+    installThreadSurfaceBridge({
+      contextBridge: {
+        exposeInMainWorld(name, api) {
+          exposed.push({ name, api });
+        },
+      },
+      ipcRenderer: {
+        invoke(channel, request) {
+          invoked.push({ channel, request });
+          return Promise.resolve({ ok: true });
+        },
+        on() {},
+        off() {},
+      },
+    });
+
+    expect(exposed).toHaveLength(1);
+    expect(exposed[0]?.name).toBe("msgcodeThreadSurface");
+
+    const bridgeApi = exposed[0]?.api as {
+      runCommand(request: unknown): Promise<unknown>;
+    };
+    await bridgeApi.runCommand({ command: "workspace-tree" });
+
+    expect(invoked).toEqual([
+      {
+        channel: getThreadSurfaceReadChannel(),
+        request: { command: "workspace-tree" },
+      },
+    ]);
+  });
+
+  it("builds a sandbox-safe preload bootstrap url without node path helpers", () => {
+    expect(buildBootstrapPreloadModuleUrl("/tmp/msgcode/dist/electron")).toBe(
+      "file:///tmp/msgcode/dist/electron/preload.js",
+    );
+    expect(buildBootstrapPreloadModuleUrl("C:\\msgcode\\dist\\electron")).toBe(
+      "file:///C:/msgcode/dist/electron/preload.js",
+    );
+  });
+
+  it("keeps electron window preload preferences explicit and sandbox-safe for the bridge", () => {
+    expect(buildElectronWebPreferences("/tmp/msgcode/dist/electron/preload.cjs")).toEqual({
+      preload: "/tmp/msgcode/dist/electron/preload.cjs",
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    });
   });
 
   it("persists user turn before spawning a detached thread-input child", async () => {
@@ -216,7 +336,9 @@ describe("electron runtime bootstrap slice", () => {
     await whitelist.invoke(getThreadSurfaceReadChannel(), {});
     await whitelist.invoke(getSendThreadInputChannel(), {});
     await whitelist.invoke(getShowPathInFinderChannel(), {});
+    await whitelist.invoke(getOpenSettingsWindowChannel(), {});
     await whitelist.invoke(getSetWorkspaceMemoryEnabledChannel(), {});
+    await whitelist.invoke(getPatchGlobalSettingsChannel(), {});
     whitelist.on(getThreadUpdateChannel(), () => {});
     whitelist.off(getThreadUpdateChannel(), () => {});
 
@@ -233,7 +355,9 @@ describe("electron runtime bootstrap slice", () => {
       `invoke:${getThreadSurfaceReadChannel()}`,
       `invoke:${getSendThreadInputChannel()}`,
       `invoke:${getShowPathInFinderChannel()}`,
+      `invoke:${getOpenSettingsWindowChannel()}`,
       `invoke:${getSetWorkspaceMemoryEnabledChannel()}`,
+      `invoke:${getPatchGlobalSettingsChannel()}`,
       `on:${getThreadUpdateChannel()}`,
       `off:${getThreadUpdateChannel()}`,
     ]);

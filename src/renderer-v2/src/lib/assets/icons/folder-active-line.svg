@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>folder-active-line</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/folder-active-line" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M3.33333333,12.6666667 L5.17133333,7.766 C5.26885409,7.50584029 5.5174964,7.33343766 5.79533333,7.33333333 L14,7.33333333 C14.1958675,7.3334235 14.3817855,7.41964319 14.5083852,7.56909756 C14.6349848,7.71855194 14.6894556,7.9161178 14.6573333,8.10933333 L13.9933333,11.5833333 C13.8733622,12.2118313 13.3238459,12.6664974 12.684,12.6666667 L3.33333333,12.6666667 C2.59695367,12.6666667 2,12.069713 2,11.3333333 L2,4 C2,3.26362033 2.59695367,2.66666667 3.33333333,2.66666667 L6,2.66666667 L8,4.66666667 L12.6666667,4.66666667 C13.4030463,4.66666667 14,5.26362033 14,6 L14,7.33333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+        </g>
+    </g>
+</svg>

@@ -5,10 +5,15 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 export default {
   preprocess: vitePreprocess(),
   kit: {
+    output: {
+      bundleStrategy: 'inline'
+    },
+    router: {
+      type: 'hash'
+    },
     adapter: adapter({
       pages: '../../dist/renderer-v2/build',
       assets: '../../dist/renderer-v2/build',
-      fallback: 'index.html',
       precompress: false,
       strict: true
     })

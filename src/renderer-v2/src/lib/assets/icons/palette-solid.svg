@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>palette-solid</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/palette-solid" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd">
+        <use fill-opacity="0" fill="#000000" xlink:href="#path-1"></use>
+        <g id="Graphic" stroke-width="1">
+            <g id="Group">
+                <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+                <path d="M2,14 L2,11.3333333 C2,9.860574 3.19390733,8.66666667 4.66666667,8.66666667 C6.139426,8.66666667 7.33333333,9.860574 7.33333333,11.3333333 C7.33333333,12.8060927 6.139426,14 4.66666667,14 L2,14" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M14,2 C10.123741,2.53020054 6.84880139,5.13991807 5.46666667,8.8" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M14,2 C13.4697995,5.87625896 10.8600819,9.15119861 7.2,10.5333333" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M7.06666667,6 C8.36210977,6.5979114 9.4020886,7.63789023 10,8.93333333" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M11.3333333,12.6666667 C12.069713,12.6666667 12.6666667,13.2636203 12.6666667,14 C12.6666667,13.2636203 13.2636203,12.6666667 14,12.6666667 C13.2636203,12.6666667 12.6666667,12.069713 12.6666667,11.3333333 C12.6666667,12.069713 12.069713,12.6666667 11.3333333,12.6666667" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M2,3.33333333 C2.73637967,3.33333333 3.33333333,3.930287 3.33333333,4.66666667 C3.33333333,3.930287 3.930287,3.33333333 4.66666667,3.33333333 C3.930287,3.33333333 3.33333333,2.73637967 3.33333333,2 C3.33333333,2.73637967 2.73637967,3.33333333 2,3.33333333" id="Path" stroke="#000000" stroke-width="1.33333333" stroke-linecap="round" stroke-linejoin="round"></path>
+            </g>
+        </g>
+    </g>
+</svg>

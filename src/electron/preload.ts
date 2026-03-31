@@ -1,5 +1,9 @@
 import {
   createThreadSurfaceBridge as createBridgeCore,
+  getOpenSettingsWindowChannel,
+  getPatchGlobalSettingsChannel,
+  getPatchWorkspaceSettingsChannel,
+  getReadWorkspaceSettingsChannel,
   getThreadSurfaceReadChannel,
   getSendThreadInputChannel,
   getShowPathInFinderChannel,
@@ -9,16 +13,29 @@ import {
   type IpcSubscribeLike,
 } from "./thread-surface-bridge.js";
 
+export interface ContextBridgeLike {
+  exposeInMainWorld(name: string, api: unknown): void;
+}
+
 type ThreadSurfaceIpcChannel =
   | ReturnType<typeof getThreadSurfaceReadChannel>
   | ReturnType<typeof getSendThreadInputChannel>
   | ReturnType<typeof getShowPathInFinderChannel>
-  | ReturnType<typeof getSetWorkspaceMemoryEnabledChannel>;
+  | ReturnType<typeof getOpenSettingsWindowChannel>
+  | ReturnType<typeof getSetWorkspaceMemoryEnabledChannel>
+  | ReturnType<typeof getPatchGlobalSettingsChannel>
+  | ReturnType<typeof getReadWorkspaceSettingsChannel>
+  | ReturnType<typeof getPatchWorkspaceSettingsChannel>;
 
 type ThreadSurfaceSubscribeChannel =
   ReturnType<typeof getThreadUpdateChannel>;
 
 export interface IpcRendererLike extends IpcInvokeLike, IpcSubscribeLike {}
+
+export interface ElectronPreloadModuleLike {
+  contextBridge: ContextBridgeLike;
+  ipcRenderer: IpcRendererLike;
+}
 
 export function createThreadSurfaceIpcWhitelist(
   ipcRenderer: IpcRendererLike,
@@ -27,7 +44,11 @@ export function createThreadSurfaceIpcWhitelist(
     getThreadSurfaceReadChannel(),
     getSendThreadInputChannel(),
     getShowPathInFinderChannel(),
+    getOpenSettingsWindowChannel(),
     getSetWorkspaceMemoryEnabledChannel(),
+    getPatchGlobalSettingsChannel(),
+    getReadWorkspaceSettingsChannel(),
+    getPatchWorkspaceSettingsChannel(),
   ]);
   const allowedSubscribe = new Set<ThreadSurfaceSubscribeChannel>([
     getThreadUpdateChannel(),
@@ -55,14 +76,17 @@ export function createThreadSurfaceIpcWhitelist(
   };
 }
 
-export async function installThreadSurfaceBridge(): Promise<void> {
-  const { contextBridge, ipcRenderer } = await import("electron");
-  contextBridge.exposeInMainWorld(
+export function installThreadSurfaceBridge(module: ElectronPreloadModuleLike): void {
+  module.contextBridge.exposeInMainWorld(
     "msgcodeThreadSurface",
-    createBridgeCore(createThreadSurfaceIpcWhitelist(ipcRenderer)),
+    createBridgeCore(createThreadSurfaceIpcWhitelist(module.ipcRenderer)),
   );
 }
 
 if (typeof process.versions.electron === "string") {
-  void installThreadSurfaceBridge();
+  const electronModule = await import("electron");
+  installThreadSurfaceBridge({
+    contextBridge: electronModule.contextBridge,
+    ipcRenderer: electronModule.ipcRenderer,
+  });
 }

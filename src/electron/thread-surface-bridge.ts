@@ -1,3 +1,10 @@
+import type {
+  AppearanceSettings,
+  InputSettings,
+  NotificationSettings,
+  WindowSettings,
+} from "../config/settings.js";
+
 export type ThreadSurfaceCommand =
   | "settings"
   | "workspace-tree"
@@ -18,9 +25,41 @@ export interface ShowPathInFinderRequest {
   path: string;
 }
 
+export interface OpenSettingsWindowRequest {
+  route?: "/settings" | "/settings/workspace";
+}
+
 export interface SetWorkspaceMemoryEnabledRequest {
   workspacePath: string;
   enabled: boolean;
+}
+
+export interface PatchGlobalSettingsRequest {
+  appearance?: Partial<AppearanceSettings>;
+  notifications?: Partial<NotificationSettings>;
+  input?: Partial<InputSettings>;
+  window?: Partial<WindowSettings>;
+}
+
+export interface ReadWorkspaceSettingsRequest {
+  workspacePath?: string;
+}
+
+export interface PatchWorkspaceSettingsRequest {
+  workspacePath: string;
+  provider?: {
+    local?: string;
+    api?: string;
+  };
+  runtime?: {
+    kind?: "agent" | "tmux";
+  };
+  agent?: {
+    conflictMode?: "full" | "assisted";
+  };
+  memory?: {
+    injectEnabled?: boolean;
+  };
 }
 
 export interface ThreadUpdateEvent {
@@ -53,7 +92,11 @@ export interface ThreadSurfaceBridge {
   runCommand(request: ThreadSurfaceRunCommandRequest): Promise<unknown>;
   sendThreadInput(request: SendThreadInputRequest): Promise<void>;
   showPathInFinder(request: ShowPathInFinderRequest): Promise<void>;
+  openSettingsWindow(request?: OpenSettingsWindowRequest): Promise<void>;
   setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void>;
+  patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown>;
+  readWorkspaceSettings(request: ReadWorkspaceSettingsRequest): Promise<unknown>;
+  patchWorkspaceSettings(request: PatchWorkspaceSettingsRequest): Promise<unknown>;
   onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void;
 }
 
@@ -128,8 +171,24 @@ export function getShowPathInFinderChannel(): "msgcode:thread-show-in-finder" {
   return "msgcode:thread-show-in-finder";
 }
 
+export function getOpenSettingsWindowChannel(): "msgcode:thread-open-settings-window" {
+  return "msgcode:thread-open-settings-window";
+}
+
 export function getSetWorkspaceMemoryEnabledChannel(): "msgcode:thread-set-workspace-memory-enabled" {
   return "msgcode:thread-set-workspace-memory-enabled";
+}
+
+export function getPatchGlobalSettingsChannel(): "msgcode:thread-patch-global-settings" {
+  return "msgcode:thread-patch-global-settings";
+}
+
+export function getReadWorkspaceSettingsChannel(): "msgcode:thread-read-workspace-settings" {
+  return "msgcode:thread-read-workspace-settings";
+}
+
+export function getPatchWorkspaceSettingsChannel(): "msgcode:thread-patch-workspace-settings" {
+  return "msgcode:thread-patch-workspace-settings";
 }
 
 export function getThreadUpdateChannel(): "msgcode:thread-updated" {
@@ -143,6 +202,10 @@ export function createThreadSurfaceBridge(
   pathChannel = getShowPathInFinderChannel(),
   memoryChannel = getSetWorkspaceMemoryEnabledChannel(),
   updateChannel = getThreadUpdateChannel(),
+  settingsChannel = getPatchGlobalSettingsChannel(),
+  workspaceReadChannel = getReadWorkspaceSettingsChannel(),
+  workspacePatchChannel = getPatchWorkspaceSettingsChannel(),
+  settingsWindowChannel = getOpenSettingsWindowChannel(),
 ): ThreadSurfaceBridge {
   return {
     mode: "live",
@@ -155,8 +218,20 @@ export function createThreadSurfaceBridge(
     async showPathInFinder(request: ShowPathInFinderRequest): Promise<void> {
       await ipcInvoker.invoke(pathChannel, request);
     },
+    async openSettingsWindow(request: OpenSettingsWindowRequest = {}): Promise<void> {
+      await ipcInvoker.invoke(settingsWindowChannel, request);
+    },
     async setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void> {
       await ipcInvoker.invoke(memoryChannel, request);
+    },
+    async patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(settingsChannel, request);
+    },
+    async readWorkspaceSettings(request: ReadWorkspaceSettingsRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(workspaceReadChannel, request);
+    },
+    async patchWorkspaceSettings(request: PatchWorkspaceSettingsRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(workspacePatchChannel, request);
     },
     onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void {
       if (!ipcInvoker.on || !ipcInvoker.off) {

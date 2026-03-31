@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>edit-line</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/edit-line" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M4.66666667,4.66666667 L4,4.66666667 C3.26362033,4.66666667 2.66666667,5.26362033 2.66666667,6 L2.66666667,12 C2.66666667,12.7363797 3.26362033,13.3333333 4,13.3333333 L10,13.3333333 C10.7363797,13.3333333 11.3333333,12.7363797 11.3333333,12 L11.3333333,11.3333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <path d="M13.59,4.39 C14.1367619,3.84323809 14.1367619,2.95676192 13.59,2.41000003 C13.0432381,1.86323813 12.1567619,1.86323812 11.61,2.41 L6,8 L6,10 L8,10 L13.59,4.39" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="10.6666667" y1="3.33333333" x2="12.6666667" y2="5.33333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+        </g>
+    </g>
+</svg>

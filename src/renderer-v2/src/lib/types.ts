@@ -3,6 +3,94 @@
 
 export type ThreadSurfaceSection = "workspace" | "base" | "neighbor";
 
+export type SettingsTheme = "system" | "light" | "dark";
+export type SettingsDensity = "compact" | "standard";
+export type SettingsCompletionNotification = "always" | "unfocused-only" | "off";
+export type SettingsLongTextSendKey = "enter" | "cmd-enter";
+
+export interface DiagnosticLike {
+  code?: string;
+  message?: string;
+  hint?: string;
+  details?: Record<string, unknown>;
+}
+
+export interface RendererSelectOption {
+  value: string;
+  label: string;
+}
+
+export interface RendererSettingsData {
+  version?: number;
+  appearance?: {
+    theme?: SettingsTheme;
+    density?: SettingsDensity;
+    motionEnabled?: boolean;
+  };
+  notifications?: {
+    completionPolicy?: SettingsCompletionNotification;
+    soundEnabled?: boolean;
+  };
+  input?: {
+    enterToSend?: boolean;
+    longTextSendKey?: SettingsLongTextSendKey;
+  };
+  window?: {
+    preventSleepWhileRunning?: boolean;
+  };
+  updatedAtMs?: number;
+}
+
+export interface RendererSettingsFile {
+  path?: string;
+  exists?: boolean;
+  source?: string;
+  data?: RendererSettingsData;
+}
+
+export interface SettingsEnvelope {
+  data?: {
+    configDir?: string;
+    settings?: RendererSettingsFile;
+  };
+  warnings?: DiagnosticLike[];
+}
+
+export interface RendererWorkspaceSettingsData {
+  provider?: {
+    local?: string;
+    api?: string;
+    localOptions?: RendererSelectOption[];
+    apiOptions?: RendererSelectOption[];
+  };
+  runtime?: {
+    kind?: "agent" | "tmux";
+  };
+  agent?: {
+    conflictMode?: "full" | "assisted";
+  };
+  memory?: {
+    injectEnabled?: boolean;
+  };
+}
+
+export interface RendererWorkspaceSettingsFile {
+  path?: string;
+  exists?: boolean;
+  source?: string;
+  workspacePath?: string;
+  workspaceRoot?: string;
+  defaultWorkspacePath?: string;
+  data?: RendererWorkspaceSettingsData;
+}
+
+export interface WorkspaceSettingsEnvelope {
+  data?: {
+    workspace?: RendererWorkspaceSettingsFile;
+  };
+  warnings?: DiagnosticLike[];
+}
+
 // left + middle panel: workspace tree
 export interface WorkspaceTreeItem {
   name: string;
@@ -12,8 +100,10 @@ export interface WorkspaceTreeItem {
 
 export interface WorkspaceTreeEnvelope {
   data?: {
+    workspaceRoot?: string;
     workspaces?: WorkspaceTreeItem[];
   };
+  warnings?: DiagnosticLike[];
 }
 
 // middle panel: thread

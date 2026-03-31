@@ -9,8 +9,9 @@
   "scripts": {
     "dev": "tsx src/cli.ts start debug",
     "start": "tsx src/cli.ts start debug",
-    "build:runtime": "rm -rf dist && ./node_modules/.bin/tsc -p tsconfig.json",
-    "electron:dev": "npm run build:runtime && electron dist/electron/main.js",
+    "build:renderer-v2": "npm --prefix src/renderer-v2 run build",
+    "build:runtime": "rm -rf dist && ./node_modules/.bin/tsc -p tsconfig.json && npm run build:renderer-v2",
+    "electron:dev": "MSGCODE_ELECTRON_REMOTE_DEBUG_PORT=9222 sh -c 'npm run build:runtime && electron dist/electron/main.js'",
     "build:artifact": "NODE_OPTIONS=\"--import tsx\" node scripts/build-artifact.ts",
     "build:app": "NODE_OPTIONS=\"--import tsx\" node scripts/build-app-bundle.ts",
     "build:dmg": "NODE_OPTIONS=\"--import tsx\" node scripts/build-dmg.ts",

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>microphone-line</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/microphone-line" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M3.99999852,6.66666667 C3.99843693,4.69437511 5.23695647,2.93405256 7.09385736,2.26933044 C8.95075826,1.60460831 11.025055,2.17902895 12.2755102,3.70424968 C13.5259654,5.22947041 13.6825514,7.37612989 12.6666667,9.06666667 C12.2876383,9.57203777 11.8387044,10.0209717 11.3333333,10.4 C10.7424907,10.9565221 10.2864655,11.6405598 9.99999852,12.4 C9.58112345,13.1915754 8.83050231,13.7546177 7.95332804,13.9352124 C7.07615376,14.1158071 6.16416561,13.8950667 5.46666667,13.3333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <path d="M6.66666667,6.66666667 C6.65564099,5.74475228 7.27626629,4.9347586 8.16929929,4.70554306 C9.0623323,4.47632752 9.99634189,4.88729174 10.4306852,5.70055285 C10.8650285,6.51381395 10.6871446,7.51861386 10,8.13333333" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+        </g>
+    </g>
+</svg>

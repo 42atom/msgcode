@@ -2,15 +2,47 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { existsSync, watch, type FSWatcher } from "node:fs";
+import type { BrowserWindow, WebContents } from "electron";
 import { resolveRuntimeEntry } from "../runtime/runtime-entry.js";
-import { saveWorkspaceConfig } from "../config/workspace.js";
+import {
+  buildDefaultProviderRegistry,
+  readProviderRegistry,
+  type ProviderKind,
+  type ProviderRegistry,
+} from "../config/providers.js";
+import {
+  getSettingsPath,
+  patchSettings,
+  type Settings,
+} from "../config/settings.js";
+import {
+  DEFAULT_WORKSPACE_CONFIG,
+  getBranchProvider,
+  readWorkspaceConfigStrict,
+  saveWorkspaceConfig,
+  WorkspaceConfigMutationError,
+  type WorkspaceConfig,
+} from "../config/workspace.js";
+import {
+  DEFAULT_WORKSPACE_DIRNAME,
+  getWorkspaceRootFromEnvOrDefault,
+} from "../config/workspace-root.js";
+import type { Diagnostic } from "../memory/types.js";
 import {
   buildThreadSurfaceCliArgs,
+  getOpenSettingsWindowChannel,
+  getPatchGlobalSettingsChannel,
+  getPatchWorkspaceSettingsChannel,
+  getReadWorkspaceSettingsChannel,
   getSendThreadInputChannel,
   getShowPathInFinderChannel,
   getSetWorkspaceMemoryEnabledChannel,
   getThreadSurfaceReadChannel,
   getThreadUpdateChannel,
+  type PatchGlobalSettingsRequest,
+  type PatchWorkspaceSettingsRequest,
+  type OpenSettingsWindowRequest,
+  type ReadWorkspaceSettingsRequest,
   type ThreadSurfaceRunCommandRequest,
   type SendThreadInputRequest,
   type ShowPathInFinderRequest,
@@ -23,14 +55,12 @@ import {
 
 export interface ElectronRuntimePaths {
   preloadPath: string;
-  rendererEntryUrl: string;
 }
 
 export function resolveElectronRuntimePaths(entryModuleUrl: string): ElectronRuntimePaths {
   const runtimeDir = path.dirname(fileURLToPath(entryModuleUrl));
   return {
-    preloadPath: path.join(runtimeDir, "preload.js"),
-    rendererEntryUrl: pathToFileURL(path.join(runtimeDir, "renderer.js")).toString(),
+    preloadPath: path.join(runtimeDir, "preload.cjs"),
   };
 }
 
@@ -39,31 +69,108 @@ export function resolveRendererV2BuildPath(entryModuleUrl: string): string {
   return path.join(runtimeDir, "..", "renderer-v2", "build", "index.html");
 }
 
-export function buildRendererHtml(rendererEntryUrl: string): string {
-  return [
-    "<!doctype html>",
-    '<html lang="zh-CN">',
-    "  <head>",
-    '    <meta charset="utf-8" />',
-    '    <meta name="viewport" content="width=device-width, initial-scale=1" />',
-    "    <title>msgcode main window</title>",
-    "  </head>",
-    "  <body>",
-    '    <div id="app-root"></div>',
-    `    <script type="module" src="${rendererEntryUrl}"></script>`,
-    "  </body>",
-    "</html>",
-    "",
-  ].join("\n");
+export function buildElectronWebPreferences(preloadPath: string): {
+  preload: string;
+  contextIsolation: true;
+  nodeIntegration: false;
+  sandbox: false;
+} {
+  return {
+    preload: preloadPath,
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: false,
+  };
+}
+
+export function normalizeSettingsWindowRoute(route?: string): "/settings" | "/settings/workspace" {
+  if (route === "/settings/workspace") {
+    return route;
+  }
+  return "/settings";
+}
+
+export function resolveElectronRemoteDebugPort(env: NodeJS.ProcessEnv = process.env): string | null {
+  const port = env.MSGCODE_ELECTRON_REMOTE_DEBUG_PORT?.trim();
+  return port ? port : null;
+}
+
+function resolveExecutableOverride(label: string, value: string | undefined): string | null {
+  const normalized = value?.trim();
+  if (!normalized) {
+    return null;
+  }
+
+  if (!path.isAbsolute(normalized) && !normalized.startsWith(".") && !normalized.includes(path.sep)) {
+    return normalized;
+  }
+
+  const resolved = path.resolve(normalized);
+  if (!existsSync(resolved)) {
+    throw new Error(`Missing ${label}: ${resolved}`);
+  }
+  return resolved;
+}
+
+export function resolveElectronCliNodePath(options: {
+  env?: NodeJS.ProcessEnv;
+  execPath?: string;
+  isElectron?: boolean;
+} = {}): string {
+  const env = options.env ?? process.env;
+  const explicitNode = resolveExecutableOverride("MSGCODE_NODE_PATH", env.MSGCODE_NODE_PATH);
+  if (explicitNode) {
+    return explicitNode;
+  }
+
+  const npmNodeExecPath = resolveExecutableOverride("npm_node_execpath", env.npm_node_execpath);
+  if (npmNodeExecPath) {
+    return npmNodeExecPath;
+  }
+
+  const runtimeRoot = env.MSGCODE_RUNTIME_ROOT?.trim();
+  if (runtimeRoot) {
+    const bundledNodePath = path.resolve(runtimeRoot, "node", "bin", "node");
+    if (existsSync(bundledNodePath)) {
+      return bundledNodePath;
+    }
+  }
+
+  if (!(options.isElectron ?? typeof process.versions.electron === "string")) {
+    return options.execPath ?? process.execPath;
+  }
+
+  throw new Error(
+    "Electron runtime requires a Node binary for CLI commands; set MSGCODE_NODE_PATH, launch via npm, or provide MSGCODE_RUNTIME_ROOT with bundled node",
+  );
+}
+
+export function applyElectronDebugSwitches(
+  appLike: { commandLine: { appendSwitch(name: string, value?: string): void } },
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  const remoteDebugPort = resolveElectronRemoteDebugPort(env);
+  if (remoteDebugPort) {
+    appLike.commandLine.appendSwitch("remote-debugging-port", remoteDebugPort);
+  }
+}
+
+export function buildRendererV2RouteUrl(entryModuleUrl: string, route = "/"): string {
+  const normalizedRoute = route.startsWith("/") ? route : `/${route}`;
+  if (process.env.MSGCODE_RENDERER_V2_DEV === "1") {
+    return `http://localhost:5173/#${normalizedRoute}`;
+  }
+  return `${pathToFileURL(resolveRendererV2BuildPath(entryModuleUrl)).toString()}#${normalizedRoute}`;
 }
 
 export function buildThreadSurfaceCliCommand(
   request: ThreadSurfaceRunCommandRequest,
   options?: { env?: NodeJS.ProcessEnv; nodePath?: string },
 ): { command: string; args: string[]; cwd: string } {
+  const nodePath = options?.nodePath ?? resolveElectronCliNodePath({ env: options?.env });
   const runtimeEntry = resolveRuntimeEntry("cli", {
     env: options?.env,
-    nodePath: options?.nodePath,
+    nodePath,
   });
   return {
     command: runtimeEntry.command,
@@ -76,9 +183,10 @@ export function buildSendThreadInputCliCommand(
   request: SendThreadInputRequest,
   options?: { env?: NodeJS.ProcessEnv; nodePath?: string },
 ): { command: string; args: string[]; cwd: string } {
+  const nodePath = options?.nodePath ?? resolveElectronCliNodePath({ env: options?.env });
   const runtimeEntry = resolveRuntimeEntry("cli", {
     env: options?.env,
-    nodePath: options?.nodePath,
+    nodePath,
   });
   return {
     command: runtimeEntry.command,
@@ -154,6 +262,413 @@ interface RunSetWorkspaceMemoryEnabledDeps {
     workspacePath: string,
     config: { "memory.inject.enabled": boolean },
   ) => Promise<void>;
+}
+
+interface RunPatchGlobalSettingsDeps {
+  patchGlobalSettings?: (request: PatchGlobalSettingsRequest) => Promise<Settings>;
+}
+
+interface WorkspaceSettingsSelectOption {
+  value: string;
+  label: string;
+}
+
+export interface WorkspaceSettingsSurfaceFile {
+  path: string;
+  exists: boolean;
+  source: "workspace/.msgcode/config.json";
+  workspacePath: string;
+  workspaceRoot: string;
+  defaultWorkspacePath: string;
+  data: {
+    provider: {
+      local: string;
+      api: string;
+      localOptions: WorkspaceSettingsSelectOption[];
+      apiOptions: WorkspaceSettingsSelectOption[];
+    };
+    runtime: {
+      kind: "agent" | "tmux";
+    };
+    agent: {
+      conflictMode: "full" | "assisted";
+    };
+    memory: {
+      injectEnabled: boolean;
+    };
+  };
+}
+
+export interface WorkspaceSettingsEnvelope {
+  data: {
+    workspace: WorkspaceSettingsSurfaceFile;
+  };
+  warnings: Diagnostic[];
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function assertAllowedKeys(
+  scope: string,
+  value: Record<string, unknown>,
+  allowedKeys: readonly string[],
+): void {
+  for (const key of Object.keys(value)) {
+    if (!allowedKeys.includes(key)) {
+      throw new Error(`Unsupported ${scope} field: ${key}`);
+    }
+  }
+}
+
+function normalizeOptionalBoolean(scope: string, value: unknown): boolean | undefined {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw new Error(`${scope} must be a boolean`);
+  }
+  return value;
+}
+
+function normalizeOptionalEnum<T extends string>(
+  scope: string,
+  value: unknown,
+  allowedValues: readonly T[],
+): T | undefined {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+  if (typeof value !== "string" || !allowedValues.includes(value as T)) {
+    throw new Error(`${scope} must be one of: ${allowedValues.join(", ")}`);
+  }
+  return value as T;
+}
+
+export function normalizeGlobalSettingsPatch(request: PatchGlobalSettingsRequest): PatchGlobalSettingsRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Global settings patch requires an object request");
+  }
+
+  assertAllowedKeys("global settings patch", request, [
+    "appearance",
+    "notifications",
+    "input",
+    "window",
+  ]);
+
+  const patch: PatchGlobalSettingsRequest = {};
+  let hasChanges = false;
+
+  if (typeof request.appearance !== "undefined") {
+    if (!isPlainObject(request.appearance)) {
+      throw new Error("appearance patch must be an object");
+    }
+    assertAllowedKeys("appearance", request.appearance, [
+      "theme",
+      "density",
+      "motionEnabled",
+    ]);
+    const appearance: NonNullable<PatchGlobalSettingsRequest["appearance"]> = {};
+    const theme = normalizeOptionalEnum("appearance.theme", request.appearance.theme, [
+      "system",
+      "light",
+      "dark",
+    ]);
+    const density = normalizeOptionalEnum("appearance.density", request.appearance.density, [
+      "compact",
+      "standard",
+    ]);
+    const motionEnabled = normalizeOptionalBoolean("appearance.motionEnabled", request.appearance.motionEnabled);
+    if (theme) appearance.theme = theme;
+    if (density) appearance.density = density;
+    if (typeof motionEnabled === "boolean") appearance.motionEnabled = motionEnabled;
+    if (Object.keys(appearance).length > 0) {
+      patch.appearance = appearance;
+      hasChanges = true;
+    }
+  }
+
+  if (typeof request.notifications !== "undefined") {
+    if (!isPlainObject(request.notifications)) {
+      throw new Error("notifications patch must be an object");
+    }
+    assertAllowedKeys("notifications", request.notifications, [
+      "completionPolicy",
+      "soundEnabled",
+    ]);
+    const notifications: NonNullable<PatchGlobalSettingsRequest["notifications"]> = {};
+    const completionPolicy = normalizeOptionalEnum(
+      "notifications.completionPolicy",
+      request.notifications.completionPolicy,
+      ["always", "unfocused-only", "off"],
+    );
+    const soundEnabled = normalizeOptionalBoolean(
+      "notifications.soundEnabled",
+      request.notifications.soundEnabled,
+    );
+    if (completionPolicy) notifications.completionPolicy = completionPolicy;
+    if (typeof soundEnabled === "boolean") notifications.soundEnabled = soundEnabled;
+    if (Object.keys(notifications).length > 0) {
+      patch.notifications = notifications;
+      hasChanges = true;
+    }
+  }
+
+  if (typeof request.input !== "undefined") {
+    if (!isPlainObject(request.input)) {
+      throw new Error("input patch must be an object");
+    }
+    assertAllowedKeys("input", request.input, [
+      "enterToSend",
+      "longTextSendKey",
+    ]);
+    const input: NonNullable<PatchGlobalSettingsRequest["input"]> = {};
+    const enterToSend = normalizeOptionalBoolean("input.enterToSend", request.input.enterToSend);
+    const longTextSendKey = normalizeOptionalEnum(
+      "input.longTextSendKey",
+      request.input.longTextSendKey,
+      ["enter", "cmd-enter"],
+    );
+    if (typeof enterToSend === "boolean") input.enterToSend = enterToSend;
+    if (longTextSendKey) input.longTextSendKey = longTextSendKey;
+    if (Object.keys(input).length > 0) {
+      patch.input = input;
+      hasChanges = true;
+    }
+  }
+
+  if (typeof request.window !== "undefined") {
+    if (!isPlainObject(request.window)) {
+      throw new Error("window patch must be an object");
+    }
+    assertAllowedKeys("window", request.window, [
+      "preventSleepWhileRunning",
+    ]);
+    const windowPatch: NonNullable<PatchGlobalSettingsRequest["window"]> = {};
+    const preventSleepWhileRunning = normalizeOptionalBoolean(
+      "window.preventSleepWhileRunning",
+      request.window.preventSleepWhileRunning,
+    );
+    if (typeof preventSleepWhileRunning === "boolean") {
+      windowPatch.preventSleepWhileRunning = preventSleepWhileRunning;
+    }
+    if (Object.keys(windowPatch).length > 0) {
+      patch.window = windowPatch;
+      hasChanges = true;
+    }
+  }
+
+  if (!hasChanges) {
+    throw new Error("Global settings patch requires at least one supported field");
+  }
+
+  return patch;
+}
+
+function normalizeOptionalTrimmedString(scope: string, value: unknown): string | undefined {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new Error(`${scope} must be a string`);
+  }
+  return value.trim();
+}
+
+function normalizeWorkspaceConfigString(value: unknown): string {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.trim();
+}
+
+function getWorkspaceConfigPath(workspacePath: string): string {
+  return path.join(workspacePath, ".msgcode", "config.json");
+}
+
+function resolveWorkspaceSettingsPath(rawWorkspacePath?: string): string {
+  const raw = String(rawWorkspacePath ?? "").trim();
+  const workspaceRoot = getWorkspaceRootFromEnvOrDefault();
+  if (!raw) {
+    return path.join(workspaceRoot, DEFAULT_WORKSPACE_DIRNAME);
+  }
+  if (raw === "~") {
+    return process.env.HOME ? process.env.HOME : raw;
+  }
+  if (raw.startsWith("~/")) {
+    return process.env.HOME ? path.join(process.env.HOME, raw.slice(2)) : raw;
+  }
+  if (path.isAbsolute(raw)) {
+    return path.resolve(raw);
+  }
+  return path.join(workspaceRoot, raw);
+}
+
+function resolveProviderLabel(
+  registry: ProviderRegistry,
+  providerId: string | undefined,
+): string | undefined {
+  const normalized = normalizeWorkspaceConfigString(providerId);
+  if (!normalized) {
+    return undefined;
+  }
+  return registry.providers[normalized]?.label ?? normalized;
+}
+
+function buildProviderFallbackOption(
+  registry: ProviderRegistry,
+  kind: ProviderKind,
+  providerId: string | undefined,
+): WorkspaceSettingsSelectOption {
+  const label = resolveProviderLabel(registry, providerId);
+  if (!label) {
+    return {
+      value: "",
+      label: kind === "local" ? "Follow Default Local Provider" : "Follow Default API Provider",
+    };
+  }
+  return {
+    value: "",
+    label: `Follow Default (${label})`,
+  };
+}
+
+function buildProviderOptions(params: {
+  registry: ProviderRegistry;
+  kind: ProviderKind;
+  selectedValue: string;
+  fallbackProviderId?: string;
+}): WorkspaceSettingsSelectOption[] {
+  const options = [
+    buildProviderFallbackOption(params.registry, params.kind, params.fallbackProviderId),
+    ...Object.values(params.registry.providers)
+      .filter((provider) => provider.kind === params.kind)
+      .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"))
+      .map((provider) => ({
+        value: provider.id,
+        label: provider.label,
+      })),
+  ];
+
+  if (
+    params.selectedValue &&
+    !options.some((option) => option.value === params.selectedValue)
+  ) {
+    options.push({
+      value: params.selectedValue,
+      label: params.selectedValue,
+    });
+  }
+
+  return options;
+}
+
+export function normalizeWorkspaceSettingsPatch(
+  request: PatchWorkspaceSettingsRequest,
+): PatchWorkspaceSettingsRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Workspace settings patch requires an object request");
+  }
+
+  assertAllowedKeys("workspace settings patch", request, [
+    "workspacePath",
+    "provider",
+    "runtime",
+    "agent",
+    "memory",
+  ]);
+
+  const workspacePath = normalizeOptionalTrimmedString(
+    "workspace settings patch.workspacePath",
+    request.workspacePath,
+  );
+  if (!workspacePath) {
+    throw new Error("Workspace settings patch requires a non-empty workspacePath");
+  }
+
+  const patch: PatchWorkspaceSettingsRequest = { workspacePath };
+  let hasChanges = false;
+
+  if (typeof request.provider !== "undefined") {
+    if (!isPlainObject(request.provider)) {
+      throw new Error("provider patch must be an object");
+    }
+    assertAllowedKeys("provider", request.provider, ["local", "api"]);
+    const provider: NonNullable<PatchWorkspaceSettingsRequest["provider"]> = {};
+    if (typeof request.provider.local !== "undefined") {
+      provider.local = normalizeOptionalTrimmedString("provider.local", request.provider.local) ?? "";
+      hasChanges = true;
+    }
+    if (typeof request.provider.api !== "undefined") {
+      provider.api = normalizeOptionalTrimmedString("provider.api", request.provider.api) ?? "";
+      hasChanges = true;
+    }
+    if (Object.keys(provider).length > 0) {
+      patch.provider = provider;
+    }
+  }
+
+  if (typeof request.runtime !== "undefined") {
+    if (!isPlainObject(request.runtime)) {
+      throw new Error("runtime patch must be an object");
+    }
+    assertAllowedKeys("runtime", request.runtime, ["kind"]);
+    const runtime: NonNullable<PatchWorkspaceSettingsRequest["runtime"]> = {};
+    const kind = normalizeOptionalEnum("runtime.kind", request.runtime.kind, [
+      "agent",
+      "tmux",
+    ]);
+    if (kind) {
+      runtime.kind = kind;
+      hasChanges = true;
+    }
+    if (Object.keys(runtime).length > 0) {
+      patch.runtime = runtime;
+    }
+  }
+
+  if (typeof request.agent !== "undefined") {
+    if (!isPlainObject(request.agent)) {
+      throw new Error("agent patch must be an object");
+    }
+    assertAllowedKeys("agent", request.agent, ["conflictMode"]);
+    const agent: NonNullable<PatchWorkspaceSettingsRequest["agent"]> = {};
+    const conflictMode = normalizeOptionalEnum("agent.conflictMode", request.agent.conflictMode, [
+      "full",
+      "assisted",
+    ]);
+    if (conflictMode) {
+      agent.conflictMode = conflictMode;
+      hasChanges = true;
+    }
+    if (Object.keys(agent).length > 0) {
+      patch.agent = agent;
+    }
+  }
+
+  if (typeof request.memory !== "undefined") {
+    if (!isPlainObject(request.memory)) {
+      throw new Error("memory patch must be an object");
+    }
+    assertAllowedKeys("memory", request.memory, ["injectEnabled"]);
+    const memory: NonNullable<PatchWorkspaceSettingsRequest["memory"]> = {};
+    const injectEnabled = normalizeOptionalBoolean("memory.injectEnabled", request.memory.injectEnabled);
+    if (typeof injectEnabled === "boolean") {
+      memory.injectEnabled = injectEnabled;
+      hasChanges = true;
+    }
+    if (Object.keys(memory).length > 0) {
+      patch.memory = memory;
+    }
+  }
+
+  if (!hasChanges) {
+    throw new Error("Workspace settings patch requires at least one supported field");
+  }
+
+  return patch;
 }
 
 export function bindThreadUpdatePush(
@@ -326,6 +841,149 @@ export async function runSetWorkspaceMemoryEnabled(
   });
 }
 
+export async function runPatchGlobalSettings(
+  request: PatchGlobalSettingsRequest,
+  deps: RunPatchGlobalSettingsDeps = {},
+): Promise<{
+  path: string;
+  exists: true;
+  source: "settings.json";
+  data: Settings;
+}> {
+  const nextPatch = normalizeGlobalSettingsPatch(request);
+  const applyPatch = deps.patchGlobalSettings ?? patchSettings;
+  const data = await applyPatch(nextPatch);
+  return {
+    path: getSettingsPath(),
+    exists: true,
+    source: "settings.json",
+    data,
+  };
+}
+
+export async function runReadWorkspaceSettings(
+  request: ReadWorkspaceSettingsRequest = {},
+): Promise<WorkspaceSettingsEnvelope> {
+  const workspacePath = resolveWorkspaceSettingsPath(request.workspacePath);
+  const workspaceRoot = getWorkspaceRootFromEnvOrDefault();
+  const defaultWorkspacePath = path.join(workspaceRoot, DEFAULT_WORKSPACE_DIRNAME);
+  const configPath = getWorkspaceConfigPath(workspacePath);
+  const warnings: Diagnostic[] = [];
+
+  let config: WorkspaceConfig = {};
+  try {
+    config = await readWorkspaceConfigStrict(workspacePath);
+  } catch (error) {
+    if (error instanceof WorkspaceConfigMutationError) {
+      warnings.push({
+        code: "WORKSPACE_SETTINGS_CONFIG_READ_FAILED",
+        message: "workspace config.json 读取失败，已回落默认 workspace 设置",
+        hint: "检查 .msgcode/config.json 是否是合法 JSON",
+        details: {
+          configPath,
+          error: error.message,
+        },
+      });
+    } else {
+      throw error;
+    }
+  }
+
+  let providerRegistry = buildDefaultProviderRegistry();
+  try {
+    providerRegistry = await readProviderRegistry();
+  } catch (error) {
+    warnings.push({
+      code: "WORKSPACE_SETTINGS_PROVIDER_REGISTRY_READ_FAILED",
+      message: "providers.json 读取失败，已回落默认 provider 列表",
+      hint: "检查 providers.json 是否是合法 JSON",
+      details: {
+        error: error instanceof Error ? error.message : String(error),
+      },
+    });
+  }
+
+  const localProvider = normalizeWorkspaceConfigString(config["provider.local"]);
+  const apiProvider = normalizeWorkspaceConfigString(config["provider.api"]);
+  const fallbackLocalProvider = await getBranchProvider(workspacePath, "local");
+  const fallbackApiProvider = await getBranchProvider(workspacePath, "api");
+
+  return {
+    data: {
+      workspace: {
+        path: configPath,
+        exists: existsSync(configPath),
+        source: "workspace/.msgcode/config.json",
+        workspacePath,
+        workspaceRoot,
+        defaultWorkspacePath,
+        data: {
+          provider: {
+            local: localProvider,
+            api: apiProvider,
+            localOptions: buildProviderOptions({
+              registry: providerRegistry,
+              kind: "local",
+              selectedValue: localProvider,
+              fallbackProviderId: fallbackLocalProvider,
+            }),
+            apiOptions: buildProviderOptions({
+              registry: providerRegistry,
+              kind: "api",
+              selectedValue: apiProvider,
+              fallbackProviderId: fallbackApiProvider,
+            }),
+          },
+          runtime: {
+            kind: config["runtime.kind"] ?? DEFAULT_WORKSPACE_CONFIG["runtime.kind"],
+          },
+          agent: {
+            conflictMode:
+              config["agent.conflict_mode"] ?? DEFAULT_WORKSPACE_CONFIG["agent.conflict_mode"],
+          },
+          memory: {
+            injectEnabled:
+              config["memory.inject.enabled"] ?? DEFAULT_WORKSPACE_CONFIG["memory.inject.enabled"],
+          },
+        },
+      },
+    },
+    warnings,
+  };
+}
+
+export async function runPatchWorkspaceSettings(
+  request: PatchWorkspaceSettingsRequest,
+): Promise<WorkspaceSettingsEnvelope> {
+  const nextPatch = normalizeWorkspaceSettingsPatch(request);
+  const workspacePath = resolveWorkspaceSettingsPath(nextPatch.workspacePath);
+  const configPatch: Partial<WorkspaceConfig> = {};
+
+  if (nextPatch.provider) {
+    if (typeof nextPatch.provider.local !== "undefined") {
+      configPatch["provider.local"] = nextPatch.provider.local;
+    }
+    if (typeof nextPatch.provider.api !== "undefined") {
+      configPatch["provider.api"] = nextPatch.provider.api;
+    }
+  }
+
+  if (nextPatch.runtime?.kind) {
+    configPatch["runtime.kind"] = nextPatch.runtime.kind;
+  }
+
+  if (nextPatch.agent?.conflictMode) {
+    configPatch["agent.conflict_mode"] = nextPatch.agent.conflictMode;
+  }
+
+  if (typeof nextPatch.memory?.injectEnabled === "boolean") {
+    configPatch["memory.inject.enabled"] = nextPatch.memory.injectEnabled;
+  }
+
+  await saveWorkspaceConfig(workspacePath, configPatch);
+  return await runReadWorkspaceSettings({ workspacePath });
+}
+
 export async function createMainWindow(entryModuleUrl = import.meta.url) {
   const { BrowserWindow } = await import("electron");
   const { preloadPath } = resolveElectronRuntimePaths(entryModuleUrl);
@@ -335,25 +993,15 @@ export async function createMainWindow(entryModuleUrl = import.meta.url) {
     minWidth: 1100,
     minHeight: 720,
     show: false,
-    webPreferences: {
-      preload: preloadPath,
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+    webPreferences: buildElectronWebPreferences(preloadPath),
   });
 
   // renderer-v2 开发模式：指向 Vite dev server
   if (process.env.MSGCODE_RENDERER_V2_DEV === "1") {
-    await window.loadURL("http://localhost:5173");
-  } else if (process.env.MSGCODE_RENDERER_V1 === "1") {
-    // v1 旧前端（归档态，需显式启用）
-    const { rendererEntryUrl } = resolveElectronRuntimePaths(entryModuleUrl);
-    const html = buildRendererHtml(rendererEntryUrl);
-    await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+    await window.loadURL(buildRendererV2RouteUrl(entryModuleUrl, "/"));
   } else {
     // 默认：renderer-v2 生产构建
-    const v2BuildPath = resolveRendererV2BuildPath(entryModuleUrl);
-    await window.loadFile(v2BuildPath);
+    await window.loadURL(buildRendererV2RouteUrl(entryModuleUrl, "/"));
   }
 
   window.once("ready-to-show", () => {
@@ -362,8 +1010,70 @@ export async function createMainWindow(entryModuleUrl = import.meta.url) {
   return window;
 }
 
+let settingsWindow: BrowserWindow | null = null;
+
+function isBrowserWindow(owner: BrowserWindow | WebContents): owner is BrowserWindow {
+  return "webContents" in owner;
+}
+
+async function resolveOwnerWindow(owner?: BrowserWindow | WebContents | null): Promise<BrowserWindow | null> {
+  if (!owner) {
+    return null;
+  }
+  if (isBrowserWindow(owner)) {
+    return owner;
+  }
+  const { BrowserWindow } = await import("electron");
+  return BrowserWindow.fromWebContents(owner);
+}
+
+export async function createSettingsWindow(
+  entryModuleUrl = import.meta.url,
+  options: {
+    owner?: BrowserWindow | WebContents | null;
+    route?: string;
+  } = {},
+): Promise<BrowserWindow> {
+  const { BrowserWindow } = await import("electron");
+  const existingWindow = settingsWindow;
+  const route = normalizeSettingsWindowRoute(options.route);
+
+  if (existingWindow && !existingWindow.isDestroyed()) {
+    await existingWindow.loadURL(buildRendererV2RouteUrl(entryModuleUrl, route));
+    existingWindow.focus();
+    return existingWindow;
+  }
+
+  const { preloadPath } = resolveElectronRuntimePaths(entryModuleUrl);
+  const ownerWindow = await resolveOwnerWindow(options.owner);
+  const window = new BrowserWindow({
+    width: 727,
+    height: 664,
+    minWidth: 727,
+    minHeight: 664,
+    show: false,
+    title: "Settings",
+    backgroundColor: "#ffffff",
+    parent: ownerWindow ?? undefined,
+    webPreferences: buildElectronWebPreferences(preloadPath),
+  });
+
+  settingsWindow = window;
+  await window.loadURL(buildRendererV2RouteUrl(entryModuleUrl, route));
+  window.once("ready-to-show", () => {
+    window.show();
+  });
+  window.on("closed", () => {
+    if (settingsWindow === window) {
+      settingsWindow = null;
+    }
+  });
+  return window;
+}
+
 export async function startElectronRuntime(entryModuleUrl = import.meta.url): Promise<void> {
   const { app, BrowserWindow, ipcMain } = await import("electron");
+  applyElectronDebugSwitches(app);
 
   const openWindow = async (): Promise<void> => {
     const allWindows = BrowserWindow.getAllWindows();
@@ -391,8 +1101,23 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   ipcMain.handle(getShowPathInFinderChannel(), async (_event, request: ShowPathInFinderRequest) => {
     await runShowPathInFinder(request);
   });
+  ipcMain.handle(getOpenSettingsWindowChannel(), async (event, request?: OpenSettingsWindowRequest) => {
+    await createSettingsWindow(entryModuleUrl, {
+      owner: event.sender,
+      route: request?.route,
+    });
+  });
   ipcMain.handle(getSetWorkspaceMemoryEnabledChannel(), async (_event, request: SetWorkspaceMemoryEnabledRequest) => {
     await runSetWorkspaceMemoryEnabled(request);
+  });
+  ipcMain.handle(getPatchGlobalSettingsChannel(), async (_event, request: PatchGlobalSettingsRequest) => {
+    return await runPatchGlobalSettings(request);
+  });
+  ipcMain.handle(getReadWorkspaceSettingsChannel(), async (_event, request: ReadWorkspaceSettingsRequest) => {
+    return await runReadWorkspaceSettings(request);
+  });
+  ipcMain.handle(getPatchWorkspaceSettingsChannel(), async (_event, request: PatchWorkspaceSettingsRequest) => {
+    return await runPatchWorkspaceSettings(request);
   });
   await openWindow();
 

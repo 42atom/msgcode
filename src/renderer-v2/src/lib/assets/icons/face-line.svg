@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16px" height="16px" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <title>face-line</title>
+    <defs>
+        <path d="M0,0 L16,0 L16,16 L0,16 L0,0 Z" id="path-1"></path>
+    </defs>
+    <g id="icon/face-line" stroke="none" fill="none" xlink:href="#path-1" fill-rule="evenodd" stroke-width="1">
+        <g id="Group">
+            <polygon id="Path" points="0 0 16 0 16 16 0 16"></polygon>
+            <path d="M2,7.99999987 C2,10.1435936 3.1435935,12.1243557 5,13.1961525 C6.85640645,14.2679493 9.14359355,14.2679493 11,13.1961525 C12.8564065,12.1243557 14,10.1435936 14,7.99999987 C14,5.85640643 12.8564065,3.87564427 11,2.80384747 C9.14359356,1.73205067 6.85640644,1.73205067 5,2.80384747 C3.14359348,3.87564427 2,5.85640643 2,7.99999987" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+            <line x1="6" y1="6.66666667" x2="6.00666667" y2="6.66666667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <line x1="10" y1="6.66666667" x2="10.0066667" y2="6.66666667" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></line>
+            <path d="M6.33333333,10 C6.77220756,10.4479241 7.37290622,10.7003402 8,10.7003402 C8.62709378,10.7003402 9.22779244,10.4479241 9.66666667,10" id="Path" stroke="#000000" stroke-linecap="round" stroke-linejoin="round"></path>
+        </g>
+    </g>
+</svg>
