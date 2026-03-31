@@ -83,6 +83,22 @@ export function buildElectronWebPreferences(preloadPath: string): {
   };
 }
 
+export function buildMainWindowChromeOptions(platform: NodeJS.Platform = process.platform): {
+  backgroundColor: string;
+  titleBarStyle?: "hiddenInset";
+} {
+  if (platform === "darwin") {
+    return {
+      backgroundColor: "#f3f4f6",
+      titleBarStyle: "hiddenInset",
+    };
+  }
+
+  return {
+    backgroundColor: "#f3f4f6",
+  };
+}
+
 export function normalizeSettingsWindowRoute(route?: string): "/settings" | "/settings/workspace" {
   if (route === "/settings/workspace") {
     return route;
@@ -988,6 +1004,7 @@ export async function createMainWindow(entryModuleUrl = import.meta.url) {
   const { BrowserWindow } = await import("electron");
   const { preloadPath } = resolveElectronRuntimePaths(entryModuleUrl);
   const window = new BrowserWindow({
+    ...buildMainWindowChromeOptions(),
     width: 1440,
     height: 900,
     minWidth: 1100,

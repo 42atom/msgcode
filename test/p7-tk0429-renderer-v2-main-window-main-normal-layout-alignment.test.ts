@@ -39,4 +39,14 @@ describe("tk0429: renderer-v2 main window main-normal layout alignment", () => {
     expect(source).toContain("runtimeSummaryLabel()");
     expect(source).not.toContain('{mainWindow.selectedWorkspace || "workspace"} / {sectionLabel()} / {currentThreadTitle()}');
   });
+
+  it("turns the top bar into a draggable macOS workbench header and keeps the fold buttons clickable", async () => {
+    const pagePath = path.join(process.cwd(), "src/renderer-v2/src/routes/+page.svelte");
+    const source = await fs.readFile(pagePath, "utf8");
+
+    expect(source).toContain("app-region-drag");
+    expect(source).toContain("app-region-no-drag");
+    expect(source).toContain('grid grid-cols-[148px_minmax(0,1fr)_292px]');
+    expect(source).toContain('grid grid-cols-[148px_minmax(0,1fr)_40px]');
+  });
 });

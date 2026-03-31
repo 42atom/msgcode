@@ -354,11 +354,11 @@
 
   function headerGridClass(): string {
     if (isLeftPanelCollapsed && isRightPanelCollapsed) {
-      return "grid grid-cols-[40px_minmax(0,1fr)_40px] items-center border-b border-black/8 bg-white";
+      return "grid grid-cols-[148px_minmax(0,1fr)_40px] items-center border-b border-black/8 bg-white";
     }
 
     if (isLeftPanelCollapsed) {
-      return "grid grid-cols-[40px_minmax(0,1fr)_292px] items-center border-b border-black/8 bg-white";
+      return "grid grid-cols-[148px_minmax(0,1fr)_292px] items-center border-b border-black/8 bg-white";
     }
 
     if (isRightPanelCollapsed) {
@@ -420,10 +420,10 @@
 
 <div class="grid h-screen grid-rows-[46px_minmax(0,1fr)] bg-[#f3f4f6] text-[#1b1b1d] select-none">
   <header class={headerGridClass()}>
-    <div class="flex h-full items-center border-r border-black/8 px-3">
+    <div class="app-region-drag flex h-full items-center justify-end border-r border-black/8 px-3">
       <button
         type="button"
-        class="window-back-icon inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
+        class="window-back-icon app-region-no-drag inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
         onclick={toggleLeftPanel}
         aria-label={isLeftPanelCollapsed ? "展开左侧内容" : "收起左侧内容"}
       >
@@ -435,7 +435,7 @@
       </button>
     </div>
 
-    <div class="flex h-full items-center justify-between gap-4 px-4">
+    <div class="app-region-drag flex h-full items-center justify-between gap-4 px-4">
       <div class="min-w-0">
         <p class="truncate text-[12px] italic text-[#7a8090]">
           {currentWorkbenchPath()}
@@ -449,10 +449,10 @@
       </div>
     </div>
 
-    <div class="flex h-full items-center justify-end gap-2 border-l border-black/8 px-3">
+    <div class="app-region-drag flex h-full items-center justify-end gap-2 border-l border-black/8 px-3">
       <button
         type="button"
-        class="window-expand-icon inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
+        class="window-expand-icon app-region-no-drag inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
         onclick={toggleRightPanel}
         aria-label={isRightPanelCollapsed ? "展开右侧内容" : "收起右侧内容"}
       >

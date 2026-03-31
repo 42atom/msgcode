@@ -9,6 +9,7 @@ import {
 } from "../src/electron/preload.cts";
 import {
   buildElectronWebPreferences,
+  buildMainWindowChromeOptions,
   applyElectronDebugSwitches,
   bindThreadUpdatePush,
   resolveElectronCliNodePath,
@@ -185,6 +186,17 @@ describe("electron runtime bootstrap slice", () => {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+    });
+  });
+
+  it("uses macOS hiddenInset chrome for the main workbench window", () => {
+    expect(buildMainWindowChromeOptions("darwin")).toEqual({
+      backgroundColor: "#f3f4f6",
+      titleBarStyle: "hiddenInset",
+    });
+
+    expect(buildMainWindowChromeOptions("linux")).toEqual({
+      backgroundColor: "#f3f4f6",
     });
   });
 
