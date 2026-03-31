@@ -2,6 +2,8 @@
 // 类型从 thread-surface-bridge 推断，不改合同
 
 import type {
+  CreateThreadRequest,
+  CreateWorkspaceRequest,
   OpenSettingsWindowRequest,
   PatchGlobalSettingsRequest,
   PatchWorkspaceSettingsRequest,
@@ -37,6 +39,14 @@ export const bridge = {
 
   async openSettingsWindow(request: OpenSettingsWindowRequest = {}): Promise<void> {
     await window.msgcodeThreadSurface.openSettingsWindow(request);
+  },
+
+  async createWorkspace<T = unknown>(request: CreateWorkspaceRequest = {}): Promise<T> {
+    return await window.msgcodeThreadSurface.createWorkspace(request) as T;
+  },
+
+  async createThread<T = unknown>(request: CreateThreadRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.createThread(request) as T;
   },
 
   async setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void> {

@@ -22,6 +22,8 @@ import {
   runShowPathInFinder,
 } from "../src/electron/main.js";
 import {
+  getCreateThreadChannel,
+  getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
   getSetWorkspaceMemoryEnabledChannel,
@@ -351,6 +353,8 @@ describe("electron runtime bootstrap slice", () => {
     await whitelist.invoke(getOpenSettingsWindowChannel(), {});
     await whitelist.invoke(getSetWorkspaceMemoryEnabledChannel(), {});
     await whitelist.invoke(getPatchGlobalSettingsChannel(), {});
+    await whitelist.invoke(getCreateWorkspaceChannel(), {});
+    await whitelist.invoke(getCreateThreadChannel(), {});
     whitelist.on(getThreadUpdateChannel(), () => {});
     whitelist.off(getThreadUpdateChannel(), () => {});
 
@@ -370,6 +374,8 @@ describe("electron runtime bootstrap slice", () => {
       `invoke:${getOpenSettingsWindowChannel()}`,
       `invoke:${getSetWorkspaceMemoryEnabledChannel()}`,
       `invoke:${getPatchGlobalSettingsChannel()}`,
+      `invoke:${getCreateWorkspaceChannel()}`,
+      `invoke:${getCreateThreadChannel()}`,
       `on:${getThreadUpdateChannel()}`,
       `off:${getThreadUpdateChannel()}`,
     ]);

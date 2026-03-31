@@ -168,7 +168,7 @@ describe("appliance threads contract", () => {
     expect(payload.data.threads[1].writable).toBe(true);
     expect(payload.data.currentThread.threadId).toBe("thread-feishu");
     expect(payload.data.currentThread.title).toBe("接娃主线");
-    expect("source" in payload.data.currentThread).toBe(false);
+    expect(payload.data.currentThread.source).toBe("feishu");
     expect(payload.data.currentThread.writable).toBe(false);
     expect(payload.data.currentThread.messages[0].user).toContain("我在门口准备好了");
     expect(payload.data.people.count).toBe(2);

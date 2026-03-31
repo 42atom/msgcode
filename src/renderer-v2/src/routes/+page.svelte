@@ -7,6 +7,8 @@
   import chevronDownIcon from "$lib/assets/icons/chevron-down.svg";
   import finderLineIcon from "$lib/assets/icons/finder-line.svg";
   import neighborLineIcon from "$lib/assets/icons/neighbor-line.svg";
+  import newThreadIcon from "$lib/assets/icons/new-thread.svg";
+  import newWorkspaceIcon from "$lib/assets/icons/new-workspace.svg";
   import settingsLineIcon from "$lib/assets/icons/settings-line.svg";
   import workspaceLineIcon from "$lib/assets/icons/workspace-line.svg";
   import type {
@@ -27,6 +29,16 @@
     section: ThreadSurfaceSection;
     label: string;
     icon: string;
+  }
+
+  interface CreatedWorkspaceResult {
+    name: string;
+    path: string;
+  }
+
+  interface CreatedThreadResult {
+    threadId: string;
+    workspacePath: string;
   }
 
   ////// shell
@@ -69,17 +81,40 @@
   });
 
   ////// data loading
+  async function readWorkspaceTree(): Promise<WorkspaceTreeItem[]> {
+    const tree = await bridge.runCommand<{ data?: { workspaces?: WorkspaceTreeItem[] } }>({
+      command: "workspace-tree",
+    });
+    mainWindow.workspaceTree = tree ?? {};
+    return tree?.data?.workspaces ?? [];
+  }
+
+  async function refreshWorkspaceTree(
+    selection: {
+      selectedWorkspacePath?: string;
+      selectedThreadId?: string;
+    } = {},
+  ): Promise<WorkspaceTreeItem[]> {
+    const workspaces = await readWorkspaceTree();
+    const selectedWorkspacePath = selection.selectedWorkspacePath?.trim() || mainWindow.selectedWorkspacePath;
+    const selectedWorkspace = workspaces.find((workspace) => workspace.path === selectedWorkspacePath) ?? null;
+
+    if (!selectedWorkspace) {
+      return workspaces;
+    }
+
+    mainWindow.selectedWorkspace = selectedWorkspace.name;
+    mainWindow.selectedWorkspacePath = selectedWorkspace.path;
+    mainWindow.selectedThreadId = selection.selectedThreadId?.trim() || selectedWorkspace.threads[0]?.threadId || "";
+    return workspaces;
+  }
+
   async function loadInitialState(): Promise<void> {
     mainWindow.loadState = "loading";
     mainWindow.loadingError = null;
 
     try {
-      const tree = await bridge.runCommand<{ data?: { workspaces?: WorkspaceTreeItem[] } }>({
-        command: "workspace-tree",
-      });
-      mainWindow.workspaceTree = tree ?? {};
-
-      const workspaces = tree?.data?.workspaces ?? [];
+      const workspaces = await readWorkspaceTree();
       const firstWithThreads = workspaces.find((workspace) => workspace.threads.length > 0);
       const fallbackWorkspace = workspaces[0] ?? null;
       const targetWorkspace = firstWithThreads ?? fallbackWorkspace;
@@ -191,6 +226,45 @@
     }
   }
 
+  async function createWorkspaceFromHeader(): Promise<void> {
+    mainWindow.loadState = "loading";
+    mainWindow.loadingError = null;
+
+    try {
+      const created = await bridge.createWorkspace<CreatedWorkspaceResult>();
+      const workspaces = await refreshWorkspaceTree({
+        selectedWorkspacePath: created.path,
+      });
+      const workspace = workspaces.find((entry) => entry.path === created.path);
+      if (!workspace) {
+        throw new Error(`workspace tree missing created workspace: ${created.path}`);
+      }
+
+      await hydrateWorkspaceSurface(workspace.name, workspace.path, "");
+    } catch (error) {
+      mainWindow.loadingError = error instanceof Error ? error.message : String(error);
+      mainWindow.loadState = "error";
+    }
+  }
+
+  async function createThreadFromWorkspace(workspace: WorkspaceTreeItem): Promise<void> {
+    mainWindow.loadState = "loading";
+    mainWindow.loadingError = null;
+
+    try {
+      const created = await bridge.createThread<CreatedThreadResult>({ workspacePath: workspace.path });
+      const workspaces = await refreshWorkspaceTree({
+        selectedWorkspacePath: workspace.path,
+        selectedThreadId: created.threadId,
+      });
+      const nextWorkspace = workspaces.find((entry) => entry.path === workspace.path) ?? workspace;
+      await hydrateWorkspaceSurface(nextWorkspace.name, nextWorkspace.path, created.threadId);
+    } catch (error) {
+      mainWindow.loadingError = error instanceof Error ? error.message : String(error);
+      mainWindow.loadState = "error";
+    }
+  }
+
   ////// shell actions
   function switchSection(section: ThreadSurfaceSection): void {
     mainWindow.section = section;
@@ -284,6 +358,19 @@
     return mainWindow.collapsedSections.has(key);
   }
 
+  function threadSourceLabel(source?: string): string {
+    if (source === "web") {
+      return "web / electron";
+    }
+    if (source === "feishu") {
+      return "feishu";
+    }
+    if (source === "neighbor") {
+      return "neighbor";
+    }
+    return source || "unknown";
+  }
+
   function currentPackCount(): number {
     const builtinCount = mainWindow.shared?.data?.hall?.packs?.builtin?.length ?? 0;
     const userCount = mainWindow.shared?.data?.hall?.packs?.user?.length ?? 0;
@@ -366,6 +453,18 @@
     }
 
     return "grid grid-cols-[248px_minmax(0,1fr)_292px] items-center border-b border-black/8 bg-white";
+  }
+
+  function threadViewportWidthClass(): string {
+    if (isLeftPanelCollapsed && isRightPanelCollapsed) {
+      return "w-full max-w-[1180px]";
+    }
+
+    if (isLeftPanelCollapsed || isRightPanelCollapsed) {
+      return "w-full max-w-[960px]";
+    }
+
+    return "w-full max-w-[760px]";
   }
 
   ////// composer
@@ -495,7 +594,17 @@
               <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
                 Workspaces
               </p>
-              <span class="text-[11px] text-black/35">{workspaceItems().length}</span>
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] text-black/35">{workspaceItems().length}</span>
+                <button
+                  type="button"
+                  class="inline-flex size-7 items-center justify-center rounded-[10px] border border-black/8 bg-white text-black/55 transition hover:bg-black/[0.03] hover:text-[#1a1a1c]"
+                  onclick={() => void createWorkspaceFromHeader()}
+                  aria-label="新建 workspace"
+                >
+                  <img src={newWorkspaceIcon} alt="" class="size-4 shrink-0 opacity-75" />
+                </button>
+              </div>
             </div>
 
             {#if workspaceItems().length === 0}
@@ -508,21 +617,31 @@
                   <div class="overflow-hidden rounded-[14px] border transition-colors {workspace.name === mainWindow.selectedWorkspace
                     ? 'border-black/10 bg-white'
                     : 'border-transparent bg-white/65 hover:border-black/8 hover:bg-white'}">
-                    <button
-                      type="button"
-                      class="w-full px-3 py-2.5 text-left"
-                      onclick={() => void selectWorkspace(workspace)}
-                    >
-                      <div class="flex items-start justify-between gap-3">
+                    <div class="flex items-start gap-3 px-3 py-2.5">
+                      <button
+                        type="button"
+                        class="min-w-0 flex-1 text-left"
+                        onclick={() => void selectWorkspace(workspace)}
+                      >
                         <div class="min-w-0">
                           <p class="truncate text-[13px] font-semibold text-[#1a1a1c]">{workspace.name}</p>
                           <p class="mt-1 truncate text-[11px] text-black/40">{workspace.path}</p>
                         </div>
+                      </button>
+                      <div class="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          class="inline-flex size-7 items-center justify-center rounded-[10px] border border-black/8 bg-white text-black/55 transition hover:bg-black/[0.03] hover:text-[#1a1a1c]"
+                          onclick={() => void createThreadFromWorkspace(workspace)}
+                          aria-label={`${workspace.name} 新建线程`}
+                        >
+                          <img src={newThreadIcon} alt="" class="size-4 shrink-0 opacity-75" />
+                        </button>
                         <span class="rounded-full bg-black/[0.04] px-2 py-0.5 text-[11px] text-black/45">
                           {workspace.threads.length}
                         </span>
                       </div>
-                    </button>
+                    </div>
 
                     {#if workspace.name === mainWindow.selectedWorkspace && workspace.threads.length > 0}
                       <div class="px-2.5 pb-2.5">
@@ -535,7 +654,12 @@
                                 : 'text-black/55 hover:bg-white/70 hover:text-[#1a1a1c]'}"
                               onclick={() => void selectThread(workspace, thread.threadId)}
                             >
-                              <span class="truncate">{thread.title || thread.threadId}</span>
+                              <div class="min-w-0 flex-1">
+                                <div class="truncate">{thread.title || thread.threadId}</div>
+                                <div class="mt-0.5 text-[10px] uppercase tracking-[0.14em] text-black/30">
+                                  {threadSourceLabel(thread.source)}
+                                </div>
+                              </div>
                             </button>
                           {/each}
                         </div>
@@ -578,9 +702,14 @@
             {#if mainWindow.thread?.data?.thread}
               {@const threadData = mainWindow.thread.data.thread}
               <div class="flex flex-col items-end gap-2 text-[11px] text-black/45">
-                <span class="rounded-full border border-black/8 bg-[#f4f4f5] px-2.5 py-1 font-medium text-[#5f6678]">
-                  {threadData.writable ? "writable" : "readonly"}
-                </span>
+                <div class="flex items-center gap-2">
+                  <span class="rounded-full border border-black/8 bg-white px-2.5 py-1 font-medium text-black/48">
+                    {threadSourceLabel(threadData.source)}
+                  </span>
+                  <span class="rounded-full border border-black/8 bg-[#f4f4f5] px-2.5 py-1 font-medium text-[#5f6678]">
+                    {threadData.writable ? "writable" : "readonly"}
+                  </span>
+                </div>
                 {#if threadData.lastTurnAt}
                   <span>{fmtDate(threadData.lastTurnAt)}</span>
                 {/if}
@@ -608,30 +737,37 @@
               </div>
             </div>
           {:else}
-            <div class="mx-auto flex max-w-[760px] flex-col gap-4">
-              {#each mainWindow.thread.data.thread.messages ?? [] as message, index}
-                <div class="space-y-2">
-                  <div class="text-[10px] uppercase tracking-[0.16em] text-black/28">
-                    turn {index + 1}
-                  </div>
-
-                  {#if message.user}
-                    <div class="flex justify-end">
-                      <div class="max-w-[82%] rounded-[18px] rounded-tr-[6px] bg-[#f0f1f4] px-4 py-3 text-[13px] leading-6 text-[#171719] shadow-[0_10px_24px_rgba(15,23,42,0.04)]">
-                        <p class="whitespace-pre-wrap">{message.user}</p>
-                      </div>
-                    </div>
-                  {/if}
-
-                  {#if message.assistant}
-                    <div class="flex justify-start">
-                      <div class="max-w-[82%] rounded-[18px] rounded-tl-[6px] bg-white px-4 py-3 text-[13px] leading-6 text-[#171719] shadow-[0_10px_24px_rgba(15,23,42,0.05)]">
-                        <p class="whitespace-pre-wrap">{message.assistant}</p>
-                      </div>
-                    </div>
-                  {/if}
+            <div class={`mx-auto flex ${threadViewportWidthClass()} flex-col gap-4`}>
+              {#if (mainWindow.thread.data.thread.messages ?? []).length === 0}
+                <div class="rounded-[18px] border border-dashed border-black/8 bg-[#fbfbfc] px-5 py-6 text-center">
+                  <p class="text-[13px] font-semibold text-[#1a1a1c]">新线程已创建</p>
+                  <p class="mt-1 text-[12px] text-black/42">直接在下方 composer 输入第一条消息。</p>
                 </div>
-              {/each}
+              {:else}
+                {#each mainWindow.thread.data.thread.messages ?? [] as message, index}
+                  <div class="space-y-2">
+                    <div class="text-[10px] uppercase tracking-[0.16em] text-black/28">
+                      turn {index + 1}
+                    </div>
+
+                    {#if message.user}
+                      <div class="flex justify-end">
+                        <div class="max-w-[82%] rounded-[18px] rounded-tr-[6px] bg-[#f0f1f4] px-4 py-3 text-[13px] leading-6 text-[#171719]">
+                          <p class="whitespace-pre-wrap">{message.user}</p>
+                        </div>
+                      </div>
+                    {/if}
+
+                    {#if message.assistant}
+                      <div class="flex justify-start">
+                        <div class="max-w-[82%] rounded-[18px] rounded-tl-[6px] bg-white px-4 py-3 text-[13px] leading-6 text-[#171719]">
+                          <p class="whitespace-pre-wrap">{message.assistant}</p>
+                        </div>
+                      </div>
+                    {/if}
+                  </div>
+                {/each}
+              {/if}
             </div>
           {/if}
         </div>
@@ -641,7 +777,7 @@
         {@const isPending = pendingComposerThreads.has(threadKey) || isSubmitting}
         {@const composerError = pendingComposerErrors.get(threadKey)}
         <div class="border-t border-black/8 bg-white px-5 py-3">
-          <div class="mx-auto flex max-w-[760px] items-end gap-3 rounded-[14px] border border-black/8 bg-[#fbfbfc] px-3 py-2.5">
+          <div class={`mx-auto flex ${threadViewportWidthClass()} items-end gap-3 rounded-[14px] border border-black/8 bg-[#fbfbfc] px-3 py-2.5`}>
             <div class="min-w-0 flex-1">
               {#if isPending}
                 <p class="mb-1 text-[12px] text-black/42">正在等待回复…</p>
@@ -652,7 +788,7 @@
 
               <textarea
                 class="min-h-[72px] w-full resize-none bg-transparent text-[13px] leading-6 text-[#171719] outline-none placeholder:text-black/28 disabled:text-black/30"
-                placeholder="在这里输入消息，按下 ⌘↩ 发送"
+                placeholder="在这里输入消息"
                 bind:value={composerInput}
                 onkeydown={handleComposerKeydown}
                 disabled={isPending}
@@ -670,6 +806,7 @@
               class="inline-flex h-8 shrink-0 items-center rounded-full bg-[#111214] px-3.5 text-[12px] font-semibold text-white transition hover:bg-[#27282c] disabled:bg-black/18 disabled:text-white/80"
               onclick={() => void submitComposer()}
               disabled={isPending || !composerInput.trim()}
+              title="Enter 发送，Shift+Enter 换行"
             >
               发送
             </button>
@@ -677,7 +814,7 @@
         </div>
       {:else if mainWindow.thread?.data?.thread}
         <div class="border-t border-black/8 bg-white px-5 py-4">
-          <div class="mx-auto max-w-[760px] text-[12px] text-black/42">
+          <div class={`mx-auto ${threadViewportWidthClass()} text-[12px] text-black/42`}>
             当前线程为只读，composer 已关闭。
           </div>
         </div>

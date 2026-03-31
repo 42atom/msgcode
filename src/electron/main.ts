@@ -30,6 +30,8 @@ import {
 import type { Diagnostic } from "../memory/types.js";
 import {
   buildThreadSurfaceCliArgs,
+  getCreateThreadChannel,
+  getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
   getPatchWorkspaceSettingsChannel,
@@ -41,6 +43,8 @@ import {
   getThreadUpdateChannel,
   type PatchGlobalSettingsRequest,
   type PatchWorkspaceSettingsRequest,
+  type CreateThreadRequest,
+  type CreateWorkspaceRequest,
   type OpenSettingsWindowRequest,
   type ReadWorkspaceSettingsRequest,
   type ThreadSurfaceRunCommandRequest,
@@ -49,9 +53,11 @@ import {
   type SetWorkspaceMemoryEnabledRequest,
 } from "./thread-surface-bridge.js";
 import {
+  createThread as createThreadFromRuntime,
   sendThreadInput as sendThreadInputFromRuntime,
   type PersistedThreadInput,
 } from "../runtime/thread-input.js";
+import { createWorkspace as createWorkspaceFromRuntime } from "../runtime/workspace-tree-surface.js";
 
 export interface ElectronRuntimePaths {
   preloadPath: string;
@@ -820,6 +826,18 @@ export async function runSendThreadInput(
   child.unref();
 }
 
+export async function runCreateWorkspace(
+  request: CreateWorkspaceRequest = {},
+): Promise<unknown> {
+  return await createWorkspaceFromRuntime(request);
+}
+
+export async function runCreateThread(
+  request: CreateThreadRequest,
+): Promise<unknown> {
+  return await createThreadFromRuntime(request);
+}
+
 export async function runShowPathInFinder(
   request: ShowPathInFinderRequest,
   deps: ShowPathInFinderDeps = {},
@@ -1123,6 +1141,12 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
       owner: event.sender,
       route: request?.route,
     });
+  });
+  ipcMain.handle(getCreateWorkspaceChannel(), async (_event, request?: CreateWorkspaceRequest) => {
+    return await runCreateWorkspace(request);
+  });
+  ipcMain.handle(getCreateThreadChannel(), async (_event, request: CreateThreadRequest) => {
+    return await runCreateThread(request);
   });
   ipcMain.handle(getSetWorkspaceMemoryEnabledChannel(), async (_event, request: SetWorkspaceMemoryEnabledRequest) => {
     await runSetWorkspaceMemoryEnabled(request);

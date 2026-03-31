@@ -33,6 +33,7 @@ export interface WorkspaceThreadMessage {
 export interface WorkspaceCurrentThread {
   threadId: string;
   title: string;
+  source: string;
   writable: boolean;
   lastTurnAt: string;
   messages: WorkspaceThreadMessage[];
@@ -225,10 +226,13 @@ function parseThreadSummary(filePath: string, content: string): WorkspaceThreadS
     return null;
   }
 
+  const source = deriveThreadSource(frontMatter, chatId);
+  const createdAt = normalizeCell(frontMatter.createdAt);
   const turnHeaders = Array.from((match[2] ?? "").matchAll(/^## Turn \d+ - (.+)$/gm))
     .map((header) => normalizeCell(header[1]))
     .filter(Boolean);
-  if (turnHeaders.length === 0) {
+  const lastTurnAt = turnHeaders.sort((a, b) => b.localeCompare(a))[0] ?? createdAt;
+  if (!lastTurnAt) {
     return null;
   }
 
@@ -236,10 +240,10 @@ function parseThreadSummary(filePath: string, content: string): WorkspaceThreadS
     threadId,
     chatId,
     title: deriveThreadTitle(frontMatter, filePath),
-    source: deriveThreadSource(frontMatter, chatId),
-    writable: isThreadSourceWritable(deriveThreadSource(frontMatter, chatId)),
+    source,
+    writable: deriveThreadWritable(frontMatter, source),
     filePath,
-    lastTurnAt: turnHeaders.sort((a, b) => b.localeCompare(a))[0] ?? "",
+    lastTurnAt,
   };
 }
 
@@ -270,12 +274,14 @@ async function readCurrentThread(filePath: string, warnings: Diagnostic[]): Prom
       return null;
     }
 
+    const source = deriveThreadSource(frontMatter, chatId);
+    const createdAt = normalizeCell(frontMatter.createdAt);
     const messages = parseThreadMessages(match[2] ?? "");
-    if (messages.length === 0) {
+    if (messages.length === 0 && !createdAt) {
       warnings.push({
         code: "APPLIANCE_THREAD_INVALID_FILE",
         message: "当前线程缺少有效 turn",
-        hint: "补齐 ## Turn 与至少一段 ### User / ### Assistant",
+        hint: "补齐 createdAt 或至少一段有效 turn",
         details: { filePath },
       });
       return null;
@@ -284,8 +290,9 @@ async function readCurrentThread(filePath: string, warnings: Diagnostic[]): Prom
     return {
       threadId,
       title: deriveThreadTitle(frontMatter, filePath),
-      writable: isThreadSourceWritable(deriveThreadSource(frontMatter, chatId)),
-      lastTurnAt: messages[0]?.at ?? "",
+      source,
+      writable: deriveThreadWritable(frontMatter, source),
+      lastTurnAt: messages[0]?.at ?? createdAt,
       messages,
     };
   } catch (error) {
@@ -352,6 +359,17 @@ function deriveThreadSource(frontMatter: Record<string, string>, chatId: string)
 
 export function isThreadSourceWritable(source: string): boolean {
   return source === "web";
+}
+
+function deriveThreadWritable(frontMatter: Record<string, string>, source: string): boolean {
+  const explicit = normalizeCell(frontMatter.desktopWritable).toLowerCase();
+  if (explicit === "true") {
+    return true;
+  }
+  if (explicit === "false") {
+    return false;
+  }
+  return isThreadSourceWritable(source);
 }
 
 function toWorkspaceThreadListItem(thread: WorkspaceThreadSummary): WorkspaceThreadListItem {

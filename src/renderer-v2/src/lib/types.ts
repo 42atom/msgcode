@@ -95,7 +95,7 @@ export interface WorkspaceSettingsEnvelope {
 export interface WorkspaceTreeItem {
   name: string;
   path: string;
-  threads: Array<{ threadId: string; title: string }>;
+  threads: Array<{ threadId: string; title: string; source: string }>;
 }
 
 export interface WorkspaceTreeEnvelope {
@@ -112,6 +112,7 @@ export interface ThreadEnvelope {
     threadId?: string;
     thread?: {
       title?: string;
+      source?: string;
       writable?: boolean;
       lastTurnAt?: string;
       messages?: Array<{ user?: string; assistant?: string }>;

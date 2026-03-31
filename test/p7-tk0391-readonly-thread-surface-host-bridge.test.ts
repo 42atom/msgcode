@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { buildSendThreadInputCliCommand, buildThreadSurfaceCliCommand } from "../src/electron/main.js";
 import {
+  getCreateThreadChannel,
+  getCreateWorkspaceChannel,
   createThreadSurfaceBridge,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
@@ -148,6 +150,44 @@ describe("thread surface host bridge slice", () => {
       {
         channel: "msgcode:thread-set-workspace-memory-enabled",
         request: { workspacePath: "/tmp/family", enabled: false },
+      },
+    ]);
+  });
+
+  it("invokes the desktop workspace and thread creation channels through the preload bridge", async () => {
+    const calls: Array<{ channel: string; request: unknown }> = [];
+    const ipcRenderer = {
+      async invoke(channel: string, request: unknown) {
+        calls.push({ channel, request });
+        return { ok: true };
+      },
+    };
+    const bridge = createThreadSurfaceBridge(
+      ipcRenderer as never,
+      getThreadSurfaceReadChannel(),
+      getSendThreadInputChannel(),
+      getShowPathInFinderChannel(),
+      getSetWorkspaceMemoryEnabledChannel(),
+      getThreadUpdateChannel(),
+      getPatchGlobalSettingsChannel(),
+      undefined,
+      undefined,
+      getOpenSettingsWindowChannel(),
+      getCreateWorkspaceChannel(),
+      getCreateThreadChannel(),
+    );
+
+    await expect(bridge.createWorkspace()).resolves.toEqual({ ok: true });
+    await expect(bridge.createThread({ workspacePath: "/tmp/family" })).resolves.toEqual({ ok: true });
+
+    expect(calls).toEqual([
+      {
+        channel: "msgcode:thread-create-workspace",
+        request: {},
+      },
+      {
+        channel: "msgcode:thread-create-thread",
+        request: { workspacePath: "/tmp/family" },
       },
     ]);
   });

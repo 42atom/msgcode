@@ -1,5 +1,7 @@
 import {
   createThreadSurfaceBridge as createBridgeCore,
+  getCreateThreadChannel,
+  getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
   getPatchWorkspaceSettingsChannel,
@@ -22,6 +24,8 @@ type ThreadSurfaceIpcChannel =
   | ReturnType<typeof getSendThreadInputChannel>
   | ReturnType<typeof getShowPathInFinderChannel>
   | ReturnType<typeof getOpenSettingsWindowChannel>
+  | ReturnType<typeof getCreateWorkspaceChannel>
+  | ReturnType<typeof getCreateThreadChannel>
   | ReturnType<typeof getSetWorkspaceMemoryEnabledChannel>
   | ReturnType<typeof getPatchGlobalSettingsChannel>
   | ReturnType<typeof getReadWorkspaceSettingsChannel>
@@ -45,6 +49,8 @@ export function createThreadSurfaceIpcWhitelist(
     getSendThreadInputChannel(),
     getShowPathInFinderChannel(),
     getOpenSettingsWindowChannel(),
+    getCreateWorkspaceChannel(),
+    getCreateThreadChannel(),
     getSetWorkspaceMemoryEnabledChannel(),
     getPatchGlobalSettingsChannel(),
     getReadWorkspaceSettingsChannel(),

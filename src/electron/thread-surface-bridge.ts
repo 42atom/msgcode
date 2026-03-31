@@ -29,6 +29,15 @@ export interface OpenSettingsWindowRequest {
   route?: "/settings" | "/settings/workspace";
 }
 
+export interface CreateWorkspaceRequest {
+  name?: string;
+}
+
+export interface CreateThreadRequest {
+  workspacePath: string;
+  title?: string;
+}
+
 export interface SetWorkspaceMemoryEnabledRequest {
   workspacePath: string;
   enabled: boolean;
@@ -93,6 +102,8 @@ export interface ThreadSurfaceBridge {
   sendThreadInput(request: SendThreadInputRequest): Promise<void>;
   showPathInFinder(request: ShowPathInFinderRequest): Promise<void>;
   openSettingsWindow(request?: OpenSettingsWindowRequest): Promise<void>;
+  createWorkspace(request?: CreateWorkspaceRequest): Promise<unknown>;
+  createThread(request: CreateThreadRequest): Promise<unknown>;
   setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void>;
   patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown>;
   readWorkspaceSettings(request: ReadWorkspaceSettingsRequest): Promise<unknown>;
@@ -175,6 +186,14 @@ export function getOpenSettingsWindowChannel(): "msgcode:thread-open-settings-wi
   return "msgcode:thread-open-settings-window";
 }
 
+export function getCreateWorkspaceChannel(): "msgcode:thread-create-workspace" {
+  return "msgcode:thread-create-workspace";
+}
+
+export function getCreateThreadChannel(): "msgcode:thread-create-thread" {
+  return "msgcode:thread-create-thread";
+}
+
 export function getSetWorkspaceMemoryEnabledChannel(): "msgcode:thread-set-workspace-memory-enabled" {
   return "msgcode:thread-set-workspace-memory-enabled";
 }
@@ -206,6 +225,8 @@ export function createThreadSurfaceBridge(
   workspaceReadChannel = getReadWorkspaceSettingsChannel(),
   workspacePatchChannel = getPatchWorkspaceSettingsChannel(),
   settingsWindowChannel = getOpenSettingsWindowChannel(),
+  createWorkspaceChannel = getCreateWorkspaceChannel(),
+  createThreadChannel = getCreateThreadChannel(),
 ): ThreadSurfaceBridge {
   return {
     mode: "live",
@@ -220,6 +241,12 @@ export function createThreadSurfaceBridge(
     },
     async openSettingsWindow(request: OpenSettingsWindowRequest = {}): Promise<void> {
       await ipcInvoker.invoke(settingsWindowChannel, request);
+    },
+    async createWorkspace(request: CreateWorkspaceRequest = {}): Promise<unknown> {
+      return await ipcInvoker.invoke(createWorkspaceChannel, request);
+    },
+    async createThread(request: CreateThreadRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(createThreadChannel, request);
     },
     async setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void> {
       await ipcInvoker.invoke(memoryChannel, request);

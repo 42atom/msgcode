@@ -8,12 +8,12 @@ import { appendWindow } from "../session-window.js";
 import {
   appendAssistantTurn,
   appendUserTurn,
+  createThread as createStoredThread,
   ensureThread,
   getThreadInfo,
   type RuntimeMeta,
 } from "./thread-store.js";
 import {
-  isThreadSourceWritable,
   readWorkspaceThreadSummaries,
   type WorkspaceThreadSummary,
 } from "./workspace-thread-surface.js";
@@ -30,6 +30,20 @@ export interface PersistedThreadInput {
   threadFilePath: string;
 }
 
+export interface CreateThreadRequest {
+  workspacePath: string;
+  title?: string;
+}
+
+export interface CreatedThread {
+  workspacePath: string;
+  threadId: string;
+  chatId: string;
+  threadFilePath: string;
+  title: string;
+  source: "web";
+}
+
 type ThreadInputDispatcher = (params: {
   text: string;
   target: WorkspaceThreadSummary;
@@ -41,6 +55,7 @@ const DEFAULT_RUNTIME_META: RuntimeMeta = {
   kind: "agent",
   provider: "agent-backend",
   tmuxClient: undefined,
+  desktopWritable: true,
 };
 
 function buildDefaultThreadInputDispatcher(): ThreadInputDispatcher {
@@ -81,11 +96,29 @@ export async function resolveWritableThreadTarget(
   if (!thread) {
     throw new Error(`sendThreadInput cannot find thread: ${normalizedThreadId}`);
   }
-  if (!isThreadSourceWritable(thread.source)) {
+  if (!thread.writable) {
     throw new Error(`sendThreadInput rejects readonly thread source: ${thread.source}`);
   }
 
   return thread;
+}
+
+export async function createThread(request: CreateThreadRequest): Promise<CreatedThread> {
+  const workspacePath = request.workspacePath.trim();
+  if (!workspacePath) {
+    throw new Error("createThread requires workspacePath");
+  }
+
+  const title = request.title?.trim() || "新线程";
+  const thread = await createStoredThread(workspacePath, title);
+  return {
+    workspacePath,
+    threadId: thread.threadId,
+    chatId: thread.chatId,
+    threadFilePath: thread.filePath,
+    title: thread.title,
+    source: "web",
+  };
 }
 
 function buildDesktopOriginalMessage(target: WorkspaceThreadSummary, text: string): InboundMessage {

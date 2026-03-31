@@ -34,6 +34,7 @@ export interface RuntimeMeta {
     kind: "agent" | "tmux";
     provider: string;
     tmuxClient?: string;
+    desktopWritable?: boolean;
 }
 
 interface ThreadState {
@@ -133,11 +134,7 @@ function parseStoredThread(filePath: string, content: string): StoredThreadState
     };
 }
 
-async function findExistingWebThread(workspacePath: string, chatId: string): Promise<StoredThreadState | null> {
-    if (deriveTransport(chatId) !== "web") {
-        return null;
-    }
-
+async function findExistingThreadByChatId(workspacePath: string, chatId: string): Promise<StoredThreadState | null> {
     const threadsDir = getThreadsDir(workspacePath);
     try {
         const fileNames = (await fs.readdir(threadsDir))
@@ -162,6 +159,10 @@ async function findExistingWebThread(workspacePath: string, chatId: string): Pro
     } catch {
         return null;
     }
+}
+
+function shouldRestoreExistingThread(chatId: string, runtimeMeta: RuntimeMeta): boolean {
+    return deriveTransport(chatId) === "web" || runtimeMeta.desktopWritable === true;
 }
 
 /**
@@ -241,6 +242,9 @@ function buildFrontMatter(
         lines.push("tmuxClient: none");
     }
 
+    const desktopWritable = runtimeMeta.desktopWritable ?? (threadInfo.transport === "web");
+    lines.push(`desktopWritable: ${desktopWritable ? "true" : "false"}`);
+
     lines.push("---");
 
     return lines.join("\n");
@@ -291,7 +295,9 @@ export async function ensureThread(
     await fs.mkdir(threadsDir, { recursive: true });
     const workspaceIdentity = ensureWorkspaceIdentity(workspacePath);
 
-    const restored = await findExistingWebThread(workspacePath, chatId);
+    const restored = shouldRestoreExistingThread(chatId, runtimeMeta)
+        ? await findExistingThreadByChatId(workspacePath, chatId)
+        : null;
     if (restored) {
         if (!restored.info.workspaceUid) {
             restored.info.workspaceUid = workspaceIdentity.workspaceUid;
@@ -351,6 +357,27 @@ export async function ensureThread(
     });
 
     return threadInfo;
+}
+
+export async function createThread(
+    workspacePath: string,
+    title = "新线程",
+): Promise<ThreadInfo> {
+    const normalizedWorkspacePath = workspacePath.trim();
+    if (!normalizedWorkspacePath) {
+        throw new Error("createThread requires workspacePath");
+    }
+
+    return await ensureThread(
+        `web:${randomUUID()}`,
+        normalizedWorkspacePath,
+        title,
+        {
+            kind: "agent",
+            provider: "agent-backend",
+            desktopWritable: true,
+        },
+    );
 }
 
 /**

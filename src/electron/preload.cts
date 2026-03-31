@@ -31,6 +31,8 @@ const THREAD_SURFACE_READ_CHANNEL = "msgcode:thread-surface-run-command" as cons
 const THREAD_SEND_INPUT_CHANNEL = "msgcode:thread-send-input" as const;
 const THREAD_SHOW_IN_FINDER_CHANNEL = "msgcode:thread-show-in-finder" as const;
 const THREAD_OPEN_SETTINGS_WINDOW_CHANNEL = "msgcode:thread-open-settings-window" as const;
+const THREAD_CREATE_WORKSPACE_CHANNEL = "msgcode:thread-create-workspace" as const;
+const THREAD_CREATE_THREAD_CHANNEL = "msgcode:thread-create-thread" as const;
 const THREAD_SET_WORKSPACE_MEMORY_ENABLED_CHANNEL = "msgcode:thread-set-workspace-memory-enabled" as const;
 const THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL = "msgcode:thread-patch-global-settings" as const;
 const THREAD_READ_WORKSPACE_SETTINGS_CHANNEL = "msgcode:thread-read-workspace-settings" as const;
@@ -56,6 +58,15 @@ type OpenSettingsWindowRequest = {
   route?: "/settings" | "/settings/workspace";
 };
 
+type CreateWorkspaceRequest = {
+  name?: string;
+};
+
+type CreateThreadRequest = {
+  workspacePath: string;
+  title?: string;
+};
+
 type SetWorkspaceMemoryEnabledRequest = {
   workspacePath: string;
   enabled: boolean;
@@ -77,6 +88,8 @@ export interface ThreadSurfaceBridge {
   sendThreadInput(request: SendThreadInputRequest): Promise<void>;
   showPathInFinder(request: ShowPathInFinderRequest): Promise<void>;
   openSettingsWindow(request?: OpenSettingsWindowRequest): Promise<void>;
+  createWorkspace(request?: CreateWorkspaceRequest): Promise<unknown>;
+  createThread(request: CreateThreadRequest): Promise<unknown>;
   setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void>;
   patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown>;
   readWorkspaceSettings(request?: ReadWorkspaceSettingsRequest): Promise<unknown>;
@@ -100,6 +113,8 @@ export function createThreadSurfaceIpcWhitelist(
     THREAD_SEND_INPUT_CHANNEL,
     THREAD_SHOW_IN_FINDER_CHANNEL,
     THREAD_OPEN_SETTINGS_WINDOW_CHANNEL,
+    THREAD_CREATE_WORKSPACE_CHANNEL,
+    THREAD_CREATE_THREAD_CHANNEL,
     THREAD_SET_WORKSPACE_MEMORY_ENABLED_CHANNEL,
     THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL,
     THREAD_READ_WORKSPACE_SETTINGS_CHANNEL,
@@ -147,6 +162,12 @@ function createThreadSurfaceBridge(
     },
     async openSettingsWindow(request: OpenSettingsWindowRequest = {}): Promise<void> {
       await ipcInvoker.invoke(THREAD_OPEN_SETTINGS_WINDOW_CHANNEL, request);
+    },
+    async createWorkspace(request: CreateWorkspaceRequest = {}): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_CREATE_WORKSPACE_CHANNEL, request);
+    },
+    async createThread(request: CreateThreadRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_CREATE_THREAD_CHANNEL, request);
     },
     async setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void> {
       await ipcInvoker.invoke(THREAD_SET_WORKSPACE_MEMORY_ENABLED_CHANNEL, request);
