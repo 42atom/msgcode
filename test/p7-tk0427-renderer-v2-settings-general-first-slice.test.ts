@@ -165,4 +165,13 @@ describe("tk0427: renderer-v2 settings general first slice", () => {
     expect(source).toContain("bridge.openSettingsWindow");
     expect(source).not.toContain('href={resolve("/settings")}');
   });
+
+  it("keeps the settings shell as a simple left-right split without an extra title bar", async () => {
+    const layoutPath = path.join(process.cwd(), "src/renderer-v2/src/routes/settings/+layout.svelte");
+    const source = await fs.readFile(layoutPath, "utf8");
+
+    expect(source).toContain('grid h-screen grid-cols-[191px_minmax(0,1fr)]');
+    expect(source).not.toContain("Preferences");
+    expect(source).not.toContain("renderer-v2");
+  });
 });

@@ -229,6 +229,10 @@
     return mainWindow.thread?.data?.thread?.title ?? mainWindow.selectedThreadId ?? "当前线程";
   }
 
+  function currentWorkbenchPath(): string {
+    return `${mainWindow.selectedWorkspace || "workspace"} / ${sectionLabel()} / ${currentThreadTitle()}`;
+  }
+
   function sectionLabel(section = mainWindow.section): string {
     return SECTION_ITEMS.find((item) => item.section === section)?.label ?? "工作区";
   }
@@ -416,7 +420,7 @@
 
 <div class="grid h-screen grid-rows-[46px_minmax(0,1fr)] bg-[#f3f4f6] text-[#1b1b1d] select-none">
   <header class={headerGridClass()}>
-    <div class="flex h-full items-center gap-2 border-r border-black/8 px-3">
+    <div class="flex h-full items-center border-r border-black/8 px-3">
       <button
         type="button"
         class="window-back-icon inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
@@ -429,16 +433,16 @@
           class="size-4 shrink-0 opacity-80"
         />
       </button>
-
-      <div class="min-w-0 flex-1">
-        <p class="truncate text-[12px] italic text-[#7a8090]">
-          {mainWindow.selectedWorkspace || "workspace"} / {sectionLabel()} / {currentThreadTitle()}
-        </p>
-      </div>
     </div>
 
-    <div class="flex h-full items-center justify-center px-4">
-      <div class="flex items-center gap-2 text-[11px] text-black/45">
+    <div class="flex h-full items-center justify-between gap-4 px-4">
+      <div class="min-w-0">
+        <p class="truncate text-[12px] italic text-[#7a8090]">
+          {currentWorkbenchPath()}
+        </p>
+      </div>
+
+      <div class="shrink-0 flex items-center gap-2 text-[11px] text-black/45">
         <span>{runtimeSummaryLabel()}</span>
         <span>·</span>
         <span>线程已连接</span>

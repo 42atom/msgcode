@@ -30,4 +30,13 @@ describe("tk0429: renderer-v2 main window main-normal layout alignment", () => {
     expect(source).toContain("window-back-icon");
     expect(source).toContain("window-expand-icon");
   });
+
+  it("keeps the workbench path in the center header with runtime status instead of the left rail header", async () => {
+    const pagePath = path.join(process.cwd(), "src/renderer-v2/src/routes/+page.svelte");
+    const source = await fs.readFile(pagePath, "utf8");
+
+    expect(source).toContain("currentWorkbenchPath()");
+    expect(source).toContain("runtimeSummaryLabel()");
+    expect(source).not.toContain('{mainWindow.selectedWorkspace || "workspace"} / {sectionLabel()} / {currentThreadTitle()}');
+  });
 });

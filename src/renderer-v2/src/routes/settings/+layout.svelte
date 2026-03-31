@@ -24,17 +24,8 @@
   }
 </script>
 
-<div class="flex h-screen flex-col overflow-hidden bg-white text-[#111111]">
-  <header class="flex h-[46px] items-center justify-between border-b border-[#dbdbdb] bg-[#f7f7f7] px-4">
-    <div class="space-y-0.5">
-      <p class="text-[11px] leading-4 text-black/35">Preferences</p>
-      <h1 class="text-[13px] leading-4 font-semibold">Settings</h1>
-    </div>
-    <p class="text-[11px] leading-4 text-black/35">renderer-v2</p>
-  </header>
-
-  <div class="grid min-h-0 flex-1 grid-cols-[191px_minmax(0,1fr)]">
-    <aside class="border-r border-[#e5e5e7] bg-[#efefef] px-4 py-4">
+<div class="grid h-screen grid-cols-[191px_minmax(0,1fr)] overflow-hidden bg-white text-[#111111]">
+  <aside class="border-r border-[#e5e5e7] bg-[#efefef] px-4 py-4">
       <nav class="space-y-0.5">
         {#each LIVE_SETTINGS_NAV as item}
           <a
@@ -55,10 +46,9 @@
           </div>
         {/each}
       </nav>
-    </aside>
+  </aside>
 
-    <main class="min-h-0 overflow-y-auto bg-white">
-      {@render children()}
-    </main>
-  </div>
+  <main class="min-h-0 overflow-y-auto bg-white">
+    {@render children()}
+  </main>
 </div>
