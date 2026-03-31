@@ -37,9 +37,6 @@ describe("P7-TK0412: settings truth access baseline", () => {
     const { data, warnings } = await readSettingsGlobalSurface();
 
     expect(data.configDir).toBe(configDir);
-    expect(data.env.path).toBe(path.join(configDir, ".env"));
-    expect(data.env.exists).toBe(false);
-    expect(data.env.source).toBe("missing-user");
     expect(data.settings.path).toBe(path.join(configDir, "settings.json"));
     expect(data.settings.exists).toBe(false);
     expect(data.settings.source).toBe("default");
@@ -48,7 +45,7 @@ describe("P7-TK0412: settings truth access baseline", () => {
     expect(data.providers.exists).toBe(false);
     expect(data.providers.source).toBe("default");
     expect(data.providers.data.providers.openai?.kind).toBe("api");
-    expect(warnings.some((warning) => warning.code === "SETTINGS_GLOBAL_ENV_MISSING")).toBe(true);
+    expect(warnings.some((warning) => warning.code === "SETTINGS_GLOBAL_PROVIDERS_READ_FAILED")).toBe(true);
   });
 
   it("settings.json 损坏时应大声告密并降级为 fallback", async () => {
@@ -76,7 +73,70 @@ describe("P7-TK0412: settings truth access baseline", () => {
     tempRoots.push(root);
     const configDir = path.join(root, "config");
     await fs.mkdir(configDir, { recursive: true });
-    await fs.writeFile(path.join(configDir, ".env"), "OPENAI_API_KEY=test-key\n", "utf8");
+    await fs.writeFile(path.join(configDir, "agent_defaults.json"), `${JSON.stringify({
+      version: 1,
+      updatedAtMs: 0,
+      activeLane: "api",
+      defaults: {
+        api: {
+          provider: "openai",
+          slots: {
+            text: { model: "gpt-5.4" },
+          },
+        },
+        local: {
+          provider: "lmstudio",
+          slots: {
+            text: { model: "auto" },
+          },
+        },
+        tmux: {
+          client: "codex",
+        },
+      },
+      features: {},
+    }, null, 2)}\n`, "utf8");
+    await fs.writeFile(path.join(configDir, "runtime_global.json"), `${JSON.stringify({
+      version: 1,
+      updatedAtMs: 0,
+      workspace: {
+        root: path.join(root, "workspaces"),
+        defaultDir: "default",
+      },
+      transports: {
+        enabled: ["feishu"],
+        feishu: {
+          appId: "cli-test-app",
+          appSecret: "cli-test-secret",
+          allowAll: false,
+        },
+      },
+      security: {
+        whitelist: {
+          phones: [],
+          emails: ["test@example.com"],
+        },
+        owner: {
+          onlyInGroup: false,
+          identifiers: ["test@example.com"],
+          primaryIds: {
+            imessage: [],
+            feishu: ["ou_test_primary_owner"],
+            telegram: [],
+            discord: [],
+          },
+        },
+      },
+      supervisor: {
+        enabled: true,
+        temperature: 0.1,
+        maxTokens: 300,
+      },
+      logging: {
+        level: "info",
+      },
+      agent: {},
+    }, null, 2)}\n`, "utf8");
 
     process.env.MSGCODE_CONFIG_DIR = configDir;
     process.chdir(root);
@@ -98,10 +158,14 @@ describe("P7-TK0412: settings truth access baseline", () => {
           id: "openai",
           label: "OpenAI",
           kind: "api",
-          driver: "openai",
+          type: "openai",
           enabled: true,
-          baseUrl: "https://api.openai.com",
-          apiKeyRef: "env:OPENAI_API_KEY",
+          connection: {
+            baseUrl: "https://api.openai.com/v1",
+          },
+          auth: {
+            apiKey: "json-openai-key",
+          },
           models: {
             "gpt-5.4": {
               id: "gpt-5.4",
@@ -110,6 +174,26 @@ describe("P7-TK0412: settings truth access baseline", () => {
               discovered: false,
             },
           },
+        },
+        lmstudio: {
+          id: "lmstudio",
+          label: "LM Studio",
+          kind: "local",
+          type: "lmstudio",
+          enabled: true,
+          connection: {
+            baseUrl: "http://127.0.0.1:1234",
+          },
+          auth: {
+            apiKey: "",
+          },
+          runtime: {
+            nativeApiEnabled: true,
+            supportsModelLifecycle: true,
+            modelsListPath: "/api/v1/models",
+            timeoutMs: 120000,
+          },
+          models: {},
         },
       },
     };
@@ -134,12 +218,11 @@ describe("P7-TK0412: settings truth access baseline", () => {
     expect(payload.command).toBe("msgcode appliance settings-global");
     expect(payload.exitCode).toBe(0);
     expect(payload.data.configDir).toBe(configDir);
-    expect(payload.data.env.path).toBe(path.join(configDir, ".env"));
-    expect(payload.data.env.source).toBe("user");
     expect(payload.data.settings.path).toBe(path.join(configDir, "settings.json"));
     expect(payload.data.settings.data.appearance.theme).toBe("dark");
     expect(payload.data.settings.data.notifications.soundEnabled).toBe(false);
     expect(payload.data.providers.path).toBe(path.join(configDir, "providers.json"));
     expect(payload.data.providers.data.providers.openai.models["gpt-5.4"].label).toBe("GPT-5.4");
+    expect(payload.data.providers.data.providers.openai.auth.apiKey).toBe("json-openai-key");
   });
 });

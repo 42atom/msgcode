@@ -14,6 +14,7 @@ import {
 } from "./store.js";
 import type { CommandHandlerOptions, CommandResult } from "./cmd-types.js";
 import { getBackendLane, getTmuxClient } from "../config/workspace.js";
+import { resolveConfiguredApiProviderId, resolveConfiguredLocalProviderId } from "../config/user-config.js";
 
 const VALID_MODEL_CLIENTS: ModelClient[] = ["claude", "codex", "opencode"];
 const DEFAULT_BOT_TYPE: BotType = "agent-backend";
@@ -56,18 +57,14 @@ function normalizeGlobalAgentBackend(raw: string): string {
 }
 
 function getConfiguredLocalApp(): string {
-  const value = (process.env.LOCAL_AGENT_BACKEND || "").trim().toLowerCase();
-  return value === "lmstudio" || value === "omlx" ? value : "omlx";
+  const value = resolveConfiguredLocalProviderId().trim().toLowerCase();
+  return value === "lmstudio" || value === "omlx" ? value : "lmstudio";
 }
 
 function getConfiguredApiProvider(): string {
-  const preset = (process.env.MSGCODE_API_PROVIDER || "").trim().toLowerCase();
+  const preset = resolveConfiguredApiProviderId().trim().toLowerCase();
   if (preset === "minimax" || preset === "deepseek" || preset === "openai") {
     return preset;
-  }
-  const active = normalizeGlobalAgentBackend(process.env.AGENT_BACKEND || "");
-  if (active === "minimax" || active === "deepseek" || active === "openai") {
-    return active;
   }
   return "minimax";
 }
@@ -192,7 +189,7 @@ export async function handleWhereCommand(options: CommandHandlerOptions): Promis
 
   if (!entry) {
     const workspaceRoot = getWorkspaceRootForDisplay();
-    const defaultDir = (process.env.MSGCODE_DEFAULT_WORKSPACE_DIR || "").trim() || config.defaultWorkspaceDir || "default";
+    const defaultDir = config.defaultWorkspaceDir || "default";
     const defaultPath = path.resolve(workspaceRoot, defaultDir);
     try {
       if (!fs.existsSync(defaultPath)) {

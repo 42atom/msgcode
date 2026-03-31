@@ -12,6 +12,10 @@
  */
 
 import { config } from "../config.js";
+import {
+    resolveApiProviderRuntime,
+    resolveGlobalAgentProvider,
+} from "../config/user-config.js";
 import { resolveLocalBackendRuntime } from "../local-backend/registry.js";
 import type { AgentBackendId, AgentBackendRuntime } from "./types.js";
 
@@ -246,46 +250,44 @@ export function normalizeAgentBackendId(raw?: string): AgentBackendId {
  * @returns AgentBackendRuntime 配置对象
  */
 export function resolveAgentBackendRuntime(rawBackend?: string): AgentBackendRuntime {
-    const id = normalizeAgentBackendId(rawBackend || process.env.AGENT_BACKEND);
+    const configuredBackend = rawBackend || resolveGlobalAgentProvider();
+    const id = normalizeAgentBackendId(configuredBackend);
     const defaultTimeout = typeof config.lmstudioTimeoutMs === "number" && !Number.isNaN(config.lmstudioTimeoutMs)
         ? config.lmstudioTimeoutMs
         : 120_000;
 
     if (id === "minimax") {
-        const baseUrl = (
-            process.env.MINIMAX_ANTHROPIC_BASE_URL ||
-            process.env.MINIMAX_BASE_URL ||
-            process.env.AGENT_BASE_URL ||
-            "https://api.minimax.io/anthropic"
-        ).trim();
+        const runtime = resolveApiProviderRuntime("minimax");
         return {
             id,
-            baseUrl,
-            apiKey: (process.env.MINIMAX_API_KEY || process.env.AGENT_API_KEY || "").trim() || undefined,
-            model: (process.env.MINIMAX_MODEL || process.env.AGENT_MODEL || "").trim() || undefined,
-            timeoutMs: parseBackendTimeoutMs(process.env.MINIMAX_TIMEOUT_MS || process.env.AGENT_TIMEOUT_MS, defaultTimeout),
+            baseUrl: (runtime.anthropicBaseUrl || runtime.baseUrl).trim(),
+            apiKey: runtime.apiKey,
+            model: runtime.model,
+            timeoutMs: runtime.timeoutMs || defaultTimeout,
             nativeApiEnabled: false,
         };
     }
 
     if (id === "openai") {
+        const runtime = resolveApiProviderRuntime("openai");
         return {
             id,
-            baseUrl: (process.env.OPENAI_BASE_URL || process.env.AGENT_BASE_URL || "https://api.openai.com").trim(),
-            apiKey: (process.env.OPENAI_API_KEY || process.env.AGENT_API_KEY || "").trim() || undefined,
-            model: (process.env.OPENAI_MODEL || process.env.AGENT_MODEL || "").trim() || undefined,
-            timeoutMs: parseBackendTimeoutMs(process.env.OPENAI_TIMEOUT_MS || process.env.AGENT_TIMEOUT_MS, defaultTimeout),
+            baseUrl: runtime.baseUrl.trim(),
+            apiKey: runtime.apiKey,
+            model: runtime.model,
+            timeoutMs: runtime.timeoutMs || defaultTimeout,
             nativeApiEnabled: false,
         };
     }
 
     if (id === "deepseek") {
+        const runtime = resolveApiProviderRuntime("deepseek");
         return {
             id,
-            baseUrl: (process.env.DEEPSEEK_BASE_URL || process.env.AGENT_BASE_URL || "https://api.deepseek.com").trim(),
-            apiKey: (process.env.DEEPSEEK_API_KEY || process.env.AGENT_API_KEY || "").trim() || undefined,
-            model: (process.env.DEEPSEEK_MODEL || process.env.AGENT_MODEL || "").trim() || undefined,
-            timeoutMs: parseBackendTimeoutMs(process.env.DEEPSEEK_TIMEOUT_MS || process.env.AGENT_TIMEOUT_MS, defaultTimeout),
+            baseUrl: runtime.baseUrl.trim(),
+            apiKey: runtime.apiKey,
+            model: runtime.model,
+            timeoutMs: runtime.timeoutMs || defaultTimeout,
             nativeApiEnabled: false,
         };
     }

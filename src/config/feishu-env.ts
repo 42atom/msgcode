@@ -1,5 +1,6 @@
 import type { RuntimeTransport } from "./transports.js";
 import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+import { resolveFeishuRuntimeConfig } from "./user-config.js";
 
 export interface FeishuEnvConfig {
   appId: string;
@@ -13,9 +14,10 @@ export function getFeishuEnvStatus(): {
   appSecretSet: boolean;
 } {
   ensureEnvBootstrapped();
+  const runtime = resolveFeishuRuntimeConfig();
   return {
-    appIdSet: !!(process.env.FEISHU_APP_ID || "").trim(),
-    appSecretSet: !!(process.env.FEISHU_APP_SECRET || "").trim(),
+    appIdSet: !!runtime.appId,
+    appSecretSet: !!runtime.appSecret,
   };
 }
 
@@ -26,22 +28,12 @@ export function readFeishuEnvConfig(
   if (!transports.includes("feishu")) {
     return undefined;
   }
-
-  const appId = (process.env.FEISHU_APP_ID || "").trim();
-  const appSecret = (process.env.FEISHU_APP_SECRET || "").trim();
-  if (!appId || !appSecret) {
-    return undefined;
-  }
-
-  const encryptKey = (process.env.FEISHU_ENCRYPT_KEY || "").trim();
-  const allowAll = ["1", "true", "yes", "on"].includes(
-    (process.env.FEISHU_ALLOW_ALL || "").trim().toLowerCase(),
-  );
+  const runtime = resolveFeishuRuntimeConfig();
 
   return {
-    appId,
-    appSecret,
-    encryptKey: encryptKey || undefined,
-    allowAll,
+    appId: runtime.appId,
+    appSecret: runtime.appSecret,
+    encryptKey: runtime.encryptKey,
+    allowAll: runtime.allowAll,
   };
 }

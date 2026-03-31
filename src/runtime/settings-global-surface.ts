@@ -13,7 +13,6 @@ import {
   readSettingsStrict,
   type Settings,
 } from "../config/settings.js";
-import { getEnvConfigPathInfo } from "../config/env-bootstrap.js";
 
 export interface SettingsGlobalSurfaceFile<T> {
   path: string;
@@ -24,11 +23,6 @@ export interface SettingsGlobalSurfaceFile<T> {
 
 export interface SettingsGlobalSurfaceData {
   configDir: string;
-  env: {
-    path: string;
-    exists: boolean;
-    source: "user" | "project" | "missing-user";
-  };
   settings: SettingsGlobalSurfaceFile<Settings>;
   providers: SettingsGlobalSurfaceFile<ProviderRegistry>;
 }
@@ -42,17 +36,6 @@ export async function readSettingsGlobalSurface(): Promise<{
   warnings: Diagnostic[];
 }> {
   const warnings: Diagnostic[] = [];
-
-  //// read env path truth without exposing secrets
-  const envInfo = getEnvConfigPathInfo();
-  if (!envInfo.exists) {
-    warnings.push({
-      code: "SETTINGS_GLOBAL_ENV_MISSING",
-      message: "全局凭据文件缺失",
-      hint: "先创建 ~/.config/msgcode/.env，再配置 provider/channel 凭据",
-      details: { envPath: envInfo.path },
-    });
-  }
 
   //// read settings.json truth
   const settingsPath = getSettingsPath();
@@ -103,11 +86,6 @@ export async function readSettingsGlobalSurface(): Promise<{
   return {
     data: {
       configDir: path.dirname(settingsPath),
-      env: {
-        path: envInfo.path,
-        exists: envInfo.exists,
-        source: envInfo.source,
-      },
       settings: {
         path: settingsPath,
         exists: settingsExists,

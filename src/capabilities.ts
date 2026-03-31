@@ -4,13 +4,17 @@
  * Purpose:
  * - Define model capabilities for context budgeting
  * - Support per-provider token limits and reservations
- * - Runtime resolve: API first, table fallback, env override
+ * - Runtime resolve: API first, table fallback
  *
  * Design:
  * - Support lmstudio, codex, claude-code
  * - Fallback to safe defaults if provider not found
  */
 
+import {
+    resolveApiProviderRuntime,
+    resolveGlobalAgentProvider,
+} from "./config/user-config.js";
 import {
     resolveLocalBackendRuntime,
     type LocalAgentBackendId,
@@ -46,13 +50,12 @@ export interface ModelCapabilities {
 /**
  * Agent backend provider（预算解析专用）
  */
-export type AgentCapabilityProvider = "local-openai" | "openai" | "minimax" | "gemini";
+export type AgentCapabilityProvider = "local-openai" | "openai" | "minimax" | "deepseek";
 
 /**
  * 运行时能力来源
  */
 export type RuntimeCapabilitySource =
-    | "env-override"
     | "api-models"
     | "model-table"
     | "provider-table"
@@ -132,10 +135,10 @@ const PROVIDER_CAPABILITIES: Record<AgentCapabilityProvider, ModelCapabilities> 
         reservedOutputTokens: 4096,
         charsPerToken: 2,
     },
-    gemini: {
-        contextWindowTokens: 1048576,
-        reservedOutputTokens: 8192,
-        charsPerToken: 3,
+    deepseek: {
+        contextWindowTokens: 64000,
+        reservedOutputTokens: 4096,
+        charsPerToken: 2,
     },
 };
 
@@ -238,31 +241,11 @@ export async function resolveRuntimeCapabilities(params?: {
 }): Promise<RuntimeCapabilities> {
     const runtime = resolveRuntimeCapabilityContext(params?.agentProvider, params?.model);
 
-    const overrideWindow = resolveContextWindowOverride(runtime.provider, runtime.localBackendId);
-    const overrideReserved = resolveReservedOutputOverride(runtime.provider, runtime.localBackendId);
-    const overrideCharsPerToken = resolveCharsPerTokenOverride(runtime.provider, runtime.localBackendId);
-
-    // 显式覆盖优先，避免人工修正被动态值覆盖
-    if (typeof overrideWindow === "number") {
-        const baseCaps = PROVIDER_CAPABILITIES[runtime.provider] || SAFE_FALLBACK_CAPABILITIES;
-        return {
-            provider: runtime.provider,
-            model: runtime.model,
-            source: "env-override",
-            cacheHit: false,
-            contextWindowTokens: overrideWindow,
-            reservedOutputTokens: overrideReserved ?? baseCaps.reservedOutputTokens,
-            charsPerToken: overrideCharsPerToken ?? baseCaps.charsPerToken,
-        };
-    }
-
     const cacheKey = [
         runtime.provider,
         runtime.localBackendId || "",
         runtime.baseUrl || "",
         runtime.model || "",
-        String(overrideReserved ?? ""),
-        String(overrideCharsPerToken ?? ""),
     ].join("|");
     const now = Date.now();
     const cached = runtimeCapabilityCache.get(cacheKey);
@@ -310,8 +293,8 @@ export async function resolveRuntimeCapabilities(params?: {
         model: runtime.model,
         source,
         contextWindowTokens: selectedCaps.contextWindowTokens,
-        reservedOutputTokens: overrideReserved ?? selectedCaps.reservedOutputTokens,
-        charsPerToken: overrideCharsPerToken ?? selectedCaps.charsPerToken,
+        reservedOutputTokens: selectedCaps.reservedOutputTokens,
+        charsPerToken: selectedCaps.charsPerToken,
     };
 
     runtimeCapabilityCache.set(cacheKey, {
@@ -342,7 +325,7 @@ function normalizeAgentCapabilityProvider(raw?: string): AgentCapabilityProvider
     }
     if (normalized === "openai") return "openai";
     if (normalized === "minimax") return "minimax";
-    if (normalized === "gemini") return "gemini";
+    if (normalized === "deepseek") return "deepseek";
     return "local-openai";
 }
 
@@ -366,51 +349,40 @@ function parsePositiveInt(raw?: string): number | undefined {
     return Math.floor(parsed);
 }
 
-function resolveTimeoutMs(provider: AgentCapabilityProvider, localBackendId?: LocalAgentBackendId): number {
-    const providerSpecific = provider === "local-openai"
-        ? (localBackendId === "omlx"
-            ? parsePositiveInt(process.env.OMLX_TIMEOUT_MS)
-            : parsePositiveInt(process.env.LMSTUDIO_TIMEOUT_MS))
-        : provider === "openai"
-            ? parsePositiveInt(process.env.OPENAI_TIMEOUT_MS)
-            : provider === "minimax"
-                ? parsePositiveInt(process.env.MINIMAX_TIMEOUT_MS)
-                : parsePositiveInt(process.env.GEMINI_TIMEOUT_MS);
-    const shared = parsePositiveInt(process.env.AGENT_TIMEOUT_MS);
-    return providerSpecific ?? shared ?? 120000;
-}
-
 function resolveRuntimeCapabilityContext(rawProvider?: string, modelOverride?: string): RuntimeCapabilityContext {
-    const provider = normalizeAgentCapabilityProvider(rawProvider || process.env.AGENT_BACKEND);
+    const provider = normalizeAgentCapabilityProvider(rawProvider || resolveGlobalAgentProvider());
     const overrideModel = (modelOverride || "").trim();
 
     if (provider === "minimax") {
+        const runtime = resolveApiProviderRuntime("minimax");
         return {
             provider,
-            baseUrl: normalizeBaseUrl(process.env.MINIMAX_BASE_URL || process.env.AGENT_BASE_URL),
-            apiKey: (process.env.MINIMAX_API_KEY || process.env.AGENT_API_KEY || "").trim() || undefined,
-            model: overrideModel || (process.env.MINIMAX_MODEL || process.env.AGENT_MODEL || "").trim() || undefined,
-            timeoutMs: resolveTimeoutMs(provider),
+            baseUrl: normalizeBaseUrl(runtime.anthropicBaseUrl || runtime.baseUrl),
+            apiKey: runtime.apiKey,
+            model: overrideModel || runtime.model,
+            timeoutMs: runtime.timeoutMs || 120000,
         };
     }
 
     if (provider === "openai") {
+        const runtime = resolveApiProviderRuntime("openai");
         return {
             provider,
-            baseUrl: normalizeBaseUrl(process.env.OPENAI_BASE_URL || process.env.AGENT_BASE_URL || "https://api.openai.com"),
-            apiKey: (process.env.OPENAI_API_KEY || process.env.AGENT_API_KEY || "").trim() || undefined,
-            model: overrideModel || (process.env.OPENAI_MODEL || process.env.AGENT_MODEL || "").trim() || undefined,
-            timeoutMs: resolveTimeoutMs(provider),
+            baseUrl: normalizeBaseUrl(runtime.baseUrl),
+            apiKey: runtime.apiKey,
+            model: overrideModel || runtime.model,
+            timeoutMs: runtime.timeoutMs || 120000,
         };
     }
 
-    if (provider === "gemini") {
+    if (provider === "deepseek") {
+        const runtime = resolveApiProviderRuntime("deepseek");
         return {
             provider,
-            baseUrl: normalizeBaseUrl(process.env.GEMINI_BASE_URL || "https://generativelanguage.googleapis.com"),
-            apiKey: (process.env.GEMINI_API_KEY || process.env.AGENT_API_KEY || "").trim() || undefined,
-            model: overrideModel || (process.env.GEMINI_MODEL || process.env.AGENT_MODEL || "").trim() || undefined,
-            timeoutMs: resolveTimeoutMs(provider),
+            baseUrl: normalizeBaseUrl(runtime.baseUrl),
+            apiKey: runtime.apiKey,
+            model: overrideModel || runtime.model,
+            timeoutMs: runtime.timeoutMs || 120000,
         };
     }
 
@@ -421,7 +393,7 @@ function resolveRuntimeCapabilityContext(rawProvider?: string, modelOverride?: s
         baseUrl: normalizeBaseUrl(localRuntime.baseUrl),
         apiKey: localRuntime.apiKey,
         model: overrideModel || localRuntime.model,
-        timeoutMs: localRuntime.timeoutMs || resolveTimeoutMs("local-openai", localRuntime.id),
+        timeoutMs: localRuntime.timeoutMs || 120000,
         modelsListPath: localRuntime.modelsListPath,
     };
 }
@@ -435,54 +407,6 @@ function resolveModelHintCapabilities(model: string): ModelCapabilities | undefi
         }
     }
     return undefined;
-}
-
-function resolveContextWindowOverride(provider: AgentCapabilityProvider, localBackendId?: LocalAgentBackendId): number | undefined {
-    const globalValue = parsePositiveInt(process.env.AGENT_CONTEXT_WINDOW_TOKENS);
-    if (typeof globalValue === "number") return globalValue;
-
-    const providerValue = provider === "local-openai"
-        ? (localBackendId === "omlx"
-            ? parsePositiveInt(process.env.OMLX_CONTEXT_WINDOW_TOKENS)
-            : parsePositiveInt(process.env.LMSTUDIO_CONTEXT_WINDOW_TOKENS))
-        : provider === "openai"
-            ? parsePositiveInt(process.env.OPENAI_CONTEXT_WINDOW_TOKENS)
-            : provider === "minimax"
-                ? parsePositiveInt(process.env.MINIMAX_CONTEXT_WINDOW_TOKENS)
-                : parsePositiveInt(process.env.GEMINI_CONTEXT_WINDOW_TOKENS);
-    return providerValue;
-}
-
-function resolveReservedOutputOverride(provider: AgentCapabilityProvider, localBackendId?: LocalAgentBackendId): number | undefined {
-    const globalValue = parsePositiveInt(process.env.AGENT_RESERVED_OUTPUT_TOKENS);
-    if (typeof globalValue === "number") return globalValue;
-
-    const providerValue = provider === "local-openai"
-        ? (localBackendId === "omlx"
-            ? parsePositiveInt(process.env.OMLX_RESERVED_OUTPUT_TOKENS)
-            : parsePositiveInt(process.env.LMSTUDIO_RESERVED_OUTPUT_TOKENS))
-        : provider === "openai"
-            ? parsePositiveInt(process.env.OPENAI_RESERVED_OUTPUT_TOKENS)
-            : provider === "minimax"
-                ? parsePositiveInt(process.env.MINIMAX_RESERVED_OUTPUT_TOKENS)
-                : parsePositiveInt(process.env.GEMINI_RESERVED_OUTPUT_TOKENS);
-    return providerValue;
-}
-
-function resolveCharsPerTokenOverride(provider: AgentCapabilityProvider, localBackendId?: LocalAgentBackendId): number | undefined {
-    const globalValue = parsePositiveInt(process.env.AGENT_CHARS_PER_TOKEN);
-    if (typeof globalValue === "number") return globalValue;
-
-    const providerValue = provider === "local-openai"
-        ? (localBackendId === "omlx"
-            ? parsePositiveInt(process.env.OMLX_CHARS_PER_TOKEN)
-            : parsePositiveInt(process.env.LMSTUDIO_CHARS_PER_TOKEN))
-        : provider === "openai"
-            ? parsePositiveInt(process.env.OPENAI_CHARS_PER_TOKEN)
-            : provider === "minimax"
-                ? parsePositiveInt(process.env.MINIMAX_CHARS_PER_TOKEN)
-                : parsePositiveInt(process.env.GEMINI_CHARS_PER_TOKEN);
-    return providerValue;
 }
 
 // ============================================
@@ -529,7 +453,7 @@ function normalizeApiBaseUrl(baseUrl: string, provider: AgentCapabilityProvider)
     if (provider === "local-openai" && normalized.endsWith("/v1")) {
         return normalized.slice(0, -3);
     }
-    if ((provider === "openai" || provider === "minimax") && normalized.endsWith("/v1")) {
+    if ((provider === "openai" || provider === "minimax" || provider === "deepseek") && normalized.endsWith("/v1")) {
         return normalized.slice(0, -3);
     }
     return normalized;
@@ -599,17 +523,6 @@ function extractContextWindowFromModelList(payload: unknown, model?: string): nu
     return undefined;
 }
 
-function extractContextWindowFromGeminiModel(payload: unknown): number | undefined {
-    const record = asRecord(payload);
-    if (!record) return undefined;
-    return pickFirstPositiveInt([
-        record.inputTokenLimit,
-        record.input_token_limit,
-        record.maxInputTokens,
-        record.max_input_tokens,
-    ]);
-}
-
 async function fetchJsonWithTimeout(params: {
     url: string;
     timeoutMs: number;
@@ -635,14 +548,6 @@ async function fetchJsonWithTimeout(params: {
 async function resolveContextWindowFromApi(runtime: RuntimeCapabilityContext): Promise<number | undefined> {
     if (!runtime.baseUrl) return undefined;
     const baseUrl = normalizeApiBaseUrl(runtime.baseUrl, runtime.provider);
-
-    if (runtime.provider === "gemini") {
-        if (!runtime.model || !runtime.apiKey) return undefined;
-        const encodedModel = encodeURIComponent(runtime.model);
-        const url = `${baseUrl}/v1beta/models/${encodedModel}?key=${runtime.apiKey}`;
-        const payload = await fetchJsonWithTimeout({ url, timeoutMs: runtime.timeoutMs });
-        return extractContextWindowFromGeminiModel(payload);
-    }
 
     const url = runtime.provider === "local-openai"
         ? `${baseUrl}${runtime.modelsListPath || "/api/v1/models"}`

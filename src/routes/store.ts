@@ -97,20 +97,13 @@ function isRouteEntryShape(value: unknown): value is RouteEntry {
 
 /**
  * 获取工作空间根目录
- *
- * E16: 优先使用 config.workspaceRoot，但支持环境变量动态覆盖（测试兼容）
  */
 function getWorkspaceRoot(): string {
-  // 如果环境变量显式设置，优先使用（支持测试隔离）
-  if (process.env.WORKSPACE_ROOT) {
-    return path.resolve(process.env.WORKSPACE_ROOT);
-  }
-  // 否则使用 config 统一配置
   return config.workspaceRoot;
 }
 
 /**
- * 解析相对路径为绝对路径（相对于 WORKSPACE_ROOT）
+ * 解析相对路径为绝对路径（相对于工作空间根目录）
  */
 function resolveWorkspacePath(relativePath: string): string {
   const workspaceRoot = getWorkspaceRoot();
@@ -315,7 +308,7 @@ export function deleteRoute(chatGuid: string): void {
  * 创建新的路由绑定
  *
  * @param chatGuid - 完整 chatGuid
- * @param relativePath - 相对路径（相对于 WORKSPACE_ROOT）
+ * @param relativePath - 相对路径（相对于工作空间根目录）
  * @param options - 可选参数
  * @returns 创建的路由条目
  */

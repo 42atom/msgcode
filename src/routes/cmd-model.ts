@@ -8,10 +8,7 @@
  * - `/model` 退化为状态页与旧命令兼容入口
  */
 
-import fs from "node:fs";
-import { join } from "node:path";
 import type { CommandHandlerOptions, CommandResult } from "./cmd-types.js";
-import { getMsgcodeConfigDir, getMsgcodeEnvPath } from "../config/config-root.js";
 import {
   getBackendLane,
   getBranchProvider,
@@ -38,56 +35,21 @@ import {
   normalizeLocalAgentBackendId,
   type LocalAgentBackendId,
 } from "../local-backend/registry.js";
+import {
+  readAgentDefaultsConfig,
+  resolveConfiguredApiProviderId,
+  resolveConfiguredLocalProviderId,
+  writeAgentDefaultsConfig,
+  type UserAgentDefaultsConfig,
+} from "../config/user-config.js";
 import { resolveCommandRoute } from "./workspace-resolver.js";
 
 type ApiProviderId = "minimax" | "deepseek" | "openai";
 type ActiveAgentProvider = "agent-backend" | ApiProviderId;
 
-const DEFAULT_LOCAL_APP: LocalAgentBackendId = "omlx";
+const DEFAULT_LOCAL_APP: LocalAgentBackendId = "lmstudio";
 const DEFAULT_API_PROVIDER: ApiProviderId = "minimax";
 const DEFAULT_TMUX_CLIENT: TmuxClient = "codex";
-const API_PROVIDER_ENV_KEY = "MSGCODE_API_PROVIDER";
-
-function getConfigDir(): string {
-  return getMsgcodeConfigDir();
-}
-
-function getUserEnvPath(): string {
-  return getMsgcodeEnvPath();
-}
-
-function readEnvLines(filePath: string): string[] {
-  try {
-    if (!fs.existsSync(filePath)) return [];
-    const raw = fs.readFileSync(filePath, "utf8");
-    return raw.split(/\r?\n/);
-  } catch {
-    return [];
-  }
-}
-
-function writeEnvLines(filePath: string, lines: string[]): void {
-  const dir = getConfigDir();
-  fs.mkdirSync(dir, { recursive: true });
-  const content = lines.join("\n").replace(/\n+$/, "\n");
-  const tmp = `${filePath}.tmp.${Date.now()}`;
-  fs.writeFileSync(tmp, content, "utf8");
-  fs.renameSync(tmp, filePath);
-}
-
-function upsertEnvLine(lines: string[], key: string, value: string): string[] {
-  const prefix = `${key}=`;
-  let replaced = false;
-  const next = lines.map((line) => {
-    if (line.startsWith(prefix) && !replaced) {
-      replaced = true;
-      return `${key}=${value}`;
-    }
-    return line;
-  });
-  if (!replaced) next.push(`${key}=${value}`);
-  return next;
-}
 
 function normalizeRequestedApiProvider(input: string): ApiProviderId | null {
   const value = input.trim().toLowerCase();
@@ -133,53 +95,43 @@ function isSupportedTtsModelOverride(value: string): boolean {
   return normalized === "" || normalized === "qwen";
 }
 
-function getActiveAgentProvider(): ActiveAgentProvider {
-  const requestedApi = normalizeRequestedApiProvider(process.env.AGENT_BACKEND || "");
-  if (requestedApi) {
-    return requestedApi;
-  }
-  return "agent-backend";
-}
-
-function setActiveAgentProvider(provider: ActiveAgentProvider): void {
-  const envPath = getUserEnvPath();
-  let lines = readEnvLines(envPath);
-  lines = upsertEnvLine(lines, "AGENT_BACKEND", provider);
-  writeEnvLines(envPath, lines);
-  process.env.AGENT_BACKEND = provider;
+async function patchAgentDefaults(
+  mutate: (config: UserAgentDefaultsConfig) => void,
+): Promise<void> {
+  const next = readAgentDefaultsConfig();
+  mutate(next);
+  await writeAgentDefaultsConfig(next);
 }
 
 function getConfiguredLocalApp(): LocalAgentBackendId {
-  const configured = normalizeRequestedLocalBackend(process.env.LOCAL_AGENT_BACKEND || "");
+  const configured = normalizeRequestedLocalBackend(resolveConfiguredLocalProviderId());
   return configured || DEFAULT_LOCAL_APP;
 }
 
-function setConfiguredLocalApp(localApp: LocalAgentBackendId): void {
-  const envPath = getUserEnvPath();
-  let lines = readEnvLines(envPath);
-  lines = upsertEnvLine(lines, "LOCAL_AGENT_BACKEND", localApp);
-  writeEnvLines(envPath, lines);
-  process.env.LOCAL_AGENT_BACKEND = localApp;
+async function setConfiguredLocalApp(localApp: LocalAgentBackendId): Promise<void> {
+  await patchAgentDefaults((config) => {
+    config.defaults.local.provider = localApp;
+  });
 }
 
 function getConfiguredApiProvider(): ApiProviderId {
-  const configured = normalizeRequestedApiProvider(process.env[API_PROVIDER_ENV_KEY] || "");
+  const configured = normalizeRequestedApiProvider(resolveConfiguredApiProviderId());
   if (configured) {
     return configured;
-  }
-  const active = normalizeRequestedApiProvider(process.env.AGENT_BACKEND || "");
-  if (active) {
-    return active;
   }
   return DEFAULT_API_PROVIDER;
 }
 
-function setConfiguredApiProvider(provider: ApiProviderId): void {
-  const envPath = getUserEnvPath();
-  let lines = readEnvLines(envPath);
-  lines = upsertEnvLine(lines, API_PROVIDER_ENV_KEY, provider);
-  writeEnvLines(envPath, lines);
-  process.env[API_PROVIDER_ENV_KEY] = provider;
+async function setConfiguredApiProvider(provider: ApiProviderId): Promise<void> {
+  await patchAgentDefaults((config) => {
+    config.defaults.api.provider = provider;
+  });
+}
+
+async function setActiveAgentProvider(provider: ActiveAgentProvider): Promise<void> {
+  await patchAgentDefaults((config) => {
+    config.activeLane = provider === "agent-backend" ? "local" : "api";
+  });
 }
 
 function formatBranchModelValue(backend: BackendLane, model: string | undefined): string {
@@ -417,8 +369,8 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
 
   if (target === "local") {
     const localApp = getConfiguredLocalApp();
-    setConfiguredLocalApp(localApp);
-    setActiveAgentProvider("agent-backend");
+    await setConfiguredLocalApp(localApp);
+    await setActiveAgentProvider("agent-backend");
     await setAgentProvider(bound.projectDir, "agent-backend");
     return {
       success: true,
@@ -432,8 +384,8 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
   }
 
   const apiProvider = getConfiguredApiProvider();
-  setConfiguredApiProvider(apiProvider);
-  setActiveAgentProvider(apiProvider);
+  await setConfiguredApiProvider(apiProvider);
+  await setActiveAgentProvider(apiProvider);
   await setAgentProvider(bound.projectDir, apiProvider);
   return {
     success: true,
@@ -471,11 +423,11 @@ export async function handleLocalCommand(options: CommandHandlerOptions): Promis
     };
   }
 
-  setConfiguredLocalApp(requested);
+  await setConfiguredLocalApp(requested);
   await setBranchProvider(bound.projectDir, "local", requested);
   const backend = await getBackendLane(bound.projectDir);
   if (backend === "local") {
-    setActiveAgentProvider("agent-backend");
+    await setActiveAgentProvider("agent-backend");
     await setAgentProvider(bound.projectDir, "agent-backend");
   }
 
@@ -515,11 +467,11 @@ export async function handleApiCommand(options: CommandHandlerOptions): Promise<
     };
   }
 
-  setConfiguredApiProvider(requested);
+  await setConfiguredApiProvider(requested);
   await setBranchProvider(bound.projectDir, "api", requested);
   const backend = await getBackendLane(bound.projectDir);
   if (backend === "api") {
-    setActiveAgentProvider(requested);
+    await setActiveAgentProvider(requested);
     await setAgentProvider(bound.projectDir, requested);
   }
 

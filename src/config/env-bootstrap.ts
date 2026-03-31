@@ -1,7 +1,5 @@
-import dotenv from "dotenv";
 import fs from "node:fs";
 import path from "node:path";
-import { logger } from "../logger/index.js";
 import { getMsgcodeEnvPath } from "./config-root.js";
 
 export interface EnvConfigPathInfo {
@@ -44,25 +42,9 @@ export function getEnvConfigPathInfo(cwd: string = process.cwd()): EnvConfigPath
 }
 
 export function ensureEnvBootstrapped(cwd: string = process.cwd()): void {
+  void cwd;
   if (process.env.MSGCODE_ENV_BOOTSTRAPPED === "1") {
     return;
   }
-
-  const userConfig = getMsgcodeEnvPath();
-  const projectConfig = getProjectEnvPath(cwd);
-
-  if (fs.existsSync(userConfig)) {
-    dotenv.config({ path: userConfig, override: false });
-  }
-
-  if (fs.existsSync(projectConfig)) {
-    dotenv.config({ path: projectConfig, override: false });
-  }
-
-  const resolved = getEnvConfigPathInfo(cwd);
-  if (resolved.source === "project") {
-    logger.warn("使用项目配置文件，建议迁移到 ~/.config/msgcode/.env");
-  }
-
   process.env.MSGCODE_ENV_BOOTSTRAPPED = "1";
 }

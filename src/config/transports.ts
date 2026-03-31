@@ -1,4 +1,5 @@
 import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+import { resolveRuntimeGlobalConfig } from "./user-config.js";
 
 export type RuntimeTransport = "feishu";
 
@@ -11,27 +12,16 @@ export function parseRuntimeTransports(env: NodeJS.ProcessEnv = process.env): Ru
   if (env === process.env) {
     ensureEnvBootstrapped();
   }
-  const raw = (env.MSGCODE_TRANSPORTS || "").trim();
-  if (!raw) {
-    return resolveDefaultTransports(env);
-  }
-
-  const items = raw
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
+  const transports = resolveRuntimeGlobalConfig(env).transports
+    .map((item) => item.toLowerCase())
     .filter(Boolean);
-
-  if (items.length === 0) {
+  if (transports.length === 0) {
     return resolveDefaultTransports(env);
   }
-
-  const unsupported = items.filter((it) => it !== "feishu");
+  const unsupported = transports.filter((it) => it !== "feishu");
   if (unsupported.length > 0) {
-    if ((env.MSGCODE_ENV_BOOTSTRAPPED || "").trim() !== "1") {
-      return resolveDefaultTransports(env);
-    }
     throw new Error(
-      `MSGCODE_TRANSPORTS 已退役为 Feishu-only；请删除该配置或仅保留 feishu（收到: ${unsupported.join(", ")}）`
+      `runtime_global.json.transports.enabled 已退役为 Feishu-only；请仅保留 feishu（收到: ${unsupported.join(", ")}）`
     );
   }
 

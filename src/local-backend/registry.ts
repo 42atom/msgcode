@@ -7,7 +7,10 @@
  * - 本轮只支持手动切换，不做自动切换或恢复编排
  */
 
-import { readLmstudioEnvConfig } from "../config/lmstudio-env.js";
+import {
+    resolveConfiguredLocalProviderId,
+    resolveLocalProviderRuntime,
+} from "../config/user-config.js";
 
 /**
  * 本地后端 ID
@@ -73,18 +76,7 @@ export function resolveConfiguredLocalBackendId(raw?: string): LocalAgentBackend
     if (explicit === "lmstudio" || explicit === "omlx") {
         return normalizeLocalAgentBackendId(explicit);
     }
-
-    const configured = (process.env.LOCAL_AGENT_BACKEND || "").trim().toLowerCase();
-    if (configured) {
-        return normalizeLocalAgentBackendId(configured);
-    }
-
-    const legacyAgentBackend = (process.env.AGENT_BACKEND || "").trim().toLowerCase();
-    if (legacyAgentBackend === "lmstudio" || legacyAgentBackend === "omlx") {
-        return normalizeLocalAgentBackendId(legacyAgentBackend);
-    }
-
-    return "lmstudio";
+    return normalizeLocalAgentBackendId(resolveConfiguredLocalProviderId());
 }
 
 /**
@@ -92,35 +84,20 @@ export function resolveConfiguredLocalBackendId(raw?: string): LocalAgentBackend
  */
 export function resolveLocalBackendRuntime(raw?: string): LocalBackendRuntime {
     const id = resolveConfiguredLocalBackendId(raw);
-    const lmstudioEnv = readLmstudioEnvConfig();
-
-    if (id === "omlx") {
-        return {
-            id,
-            baseUrl: normalizeBaseUrl(process.env.OMLX_BASE_URL || process.env.AGENT_BASE_URL || "http://127.0.0.1:8000"),
-            apiKey: (process.env.OMLX_API_KEY || process.env.AGENT_API_KEY || "").trim() || undefined,
-            model: (process.env.OMLX_MODEL || process.env.AGENT_MODEL || "").trim() || undefined,
-            visionModel: (process.env.OMLX_VISION_MODEL || "").trim() || undefined,
-            embeddingModel: (process.env.OMLX_EMBEDDING_MODEL || "").trim() || undefined,
-            timeoutMs: parseTimeoutMs(process.env.OMLX_TIMEOUT_MS || process.env.AGENT_TIMEOUT_MS, DEFAULT_LOCAL_BACKEND_TIMEOUT_MS),
-            nativeApiEnabled: false,
-            supportsModelLifecycle: false,
-            modelsListPath: "/v1/models",
-            modelsStatusPath: "/v1/models/status",
-        };
-    }
+    const runtime = resolveLocalProviderRuntime(id);
 
     return {
-        id: "lmstudio",
-        baseUrl: normalizeBaseUrl(lmstudioEnv.baseUrl || process.env.AGENT_BASE_URL || "http://127.0.0.1:1234"),
-        apiKey: (lmstudioEnv.apiKey || process.env.AGENT_API_KEY || "").trim() || undefined,
-        model: (lmstudioEnv.model || process.env.AGENT_MODEL || "").trim() || undefined,
-        visionModel: lmstudioEnv.visionModel,
-        embeddingModel: lmstudioEnv.embeddingModel,
-        timeoutMs: parseTimeoutMs(process.env.AGENT_TIMEOUT_MS, lmstudioEnv.timeoutMs ?? DEFAULT_LOCAL_BACKEND_TIMEOUT_MS),
-        nativeApiEnabled: true,
-        supportsModelLifecycle: true,
-        modelsListPath: "/api/v1/models",
+        id,
+        baseUrl: normalizeBaseUrl(runtime.baseUrl),
+        apiKey: runtime.apiKey,
+        model: runtime.model,
+        visionModel: runtime.visionModel,
+        embeddingModel: runtime.embeddingModel,
+        timeoutMs: parseTimeoutMs(String(runtime.timeoutMs), DEFAULT_LOCAL_BACKEND_TIMEOUT_MS),
+        nativeApiEnabled: runtime.nativeApiEnabled,
+        supportsModelLifecycle: runtime.supportsModelLifecycle,
+        modelsListPath: runtime.modelsListPath,
+        modelsStatusPath: runtime.modelsStatusPath,
     };
 }
 

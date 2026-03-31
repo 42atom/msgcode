@@ -22,3 +22,19 @@ export function getMsgcodeEnvPath(env: NodeJS.ProcessEnv = process.env): string 
 export function getMsgcodeLogDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(getMsgcodeConfigDir(env), "log");
 }
+
+export function getDefaultMsgcodeDataDir(): string {
+  return path.join(os.homedir(), "Library", "Application Support", "msgcode");
+}
+
+export function getMsgcodeDataDir(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = (env.MSGCODE_DATA_DIR || "").trim();
+  if (explicit) {
+    return path.resolve(explicit);
+  }
+  return getDefaultMsgcodeDataDir();
+}
+
+export function getMsgcodeCacheDir(env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(getMsgcodeDataDir(env), "cache");
+}

@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { ensureEnvBootstrapped } from "./env-bootstrap.js";
+import { resolveRuntimeGlobalConfig } from "./user-config.js";
 
 //// 工作空间根目录真相
 
@@ -13,7 +14,7 @@ export function getDefaultWorkspaceRootPath(): string {
 
 export function getWorkspaceRootFromEnvOrDefault(): string {
   ensureEnvBootstrapped();
-  const raw = (process.env.WORKSPACE_ROOT || "").trim();
+  const raw = resolveRuntimeGlobalConfig().workspaceRoot;
   if (raw) {
     return path.resolve(raw);
   }

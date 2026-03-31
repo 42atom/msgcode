@@ -9,9 +9,20 @@
 
 import path from "node:path";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { saveWorkspaceConfig } from "../config/workspace.js";
 import { resolveConfiguredLocalBackendId } from "../local-backend/registry.js";
+import {
+  buildDefaultAgentDefaultsConfig,
+  buildDefaultProvidersConfig,
+  buildDefaultRuntimeGlobalConfig,
+  getAgentDefaultsConfigPath,
+  getProvidersConfigPath,
+  getRuntimeGlobalConfigPath,
+  writeAgentDefaultsConfig,
+  writeProvidersConfig,
+  writeRuntimeGlobalConfig,
+} from "../config/user-config.js";
 
 const DEFAULT_GLOBAL_SOUL = `# SOUL
 
@@ -63,23 +74,8 @@ async function ensureTextFile(
   result.created.push(filePath);
 }
 
-async function ensureCopiedFile(
-  sourcePath: string,
-  targetPath: string,
-  result: { created: string[]; existing: string[] }
-): Promise<void> {
-  if (existsSync(targetPath)) {
-    result.existing.push(targetPath);
-    return;
-  }
-  await ensureDir(path.dirname(targetPath));
-  await copyFile(sourcePath, targetPath);
-  result.created.push(targetPath);
-}
-
 export async function ensureGlobalFirstRun(args: {
   configDir: string;
-  exampleEnvPath: string;
 }): Promise<EnsureGlobalFirstRunResult> {
   const result: EnsureGlobalFirstRunResult = {
     created: [],
@@ -88,7 +84,9 @@ export async function ensureGlobalFirstRun(args: {
 
   const logDir = path.join(args.configDir, "log");
   const soulsDir = path.join(args.configDir, "souls", "default");
-  const envPath = path.join(args.configDir, ".env");
+  const providersPath = getProvidersConfigPath({ ...process.env, MSGCODE_CONFIG_DIR: args.configDir });
+  const agentDefaultsPath = getAgentDefaultsConfigPath({ ...process.env, MSGCODE_CONFIG_DIR: args.configDir });
+  const runtimeGlobalPath = getRuntimeGlobalConfigPath({ ...process.env, MSGCODE_CONFIG_DIR: args.configDir });
   const globalSoulPath = path.join(soulsDir, "SOUL.md");
   const activeSoulPath = path.join(args.configDir, "souls", "active.json");
 
@@ -96,7 +94,24 @@ export async function ensureGlobalFirstRun(args: {
   await ensureDir(logDir);
   await ensureDir(soulsDir);
 
-  await ensureCopiedFile(args.exampleEnvPath, envPath, result);
+  if (existsSync(providersPath)) {
+    result.existing.push(providersPath);
+  } else {
+    await writeProvidersConfig(buildDefaultProvidersConfig(), { ...process.env, MSGCODE_CONFIG_DIR: args.configDir });
+    result.created.push(providersPath);
+  }
+  if (existsSync(agentDefaultsPath)) {
+    result.existing.push(agentDefaultsPath);
+  } else {
+    await writeAgentDefaultsConfig(buildDefaultAgentDefaultsConfig(), { ...process.env, MSGCODE_CONFIG_DIR: args.configDir });
+    result.created.push(agentDefaultsPath);
+  }
+  if (existsSync(runtimeGlobalPath)) {
+    result.existing.push(runtimeGlobalPath);
+  } else {
+    await writeRuntimeGlobalConfig(buildDefaultRuntimeGlobalConfig(), { ...process.env, MSGCODE_CONFIG_DIR: args.configDir });
+    result.created.push(runtimeGlobalPath);
+  }
   await ensureTextFile(globalSoulPath, DEFAULT_GLOBAL_SOUL, result);
   await ensureTextFile(
     activeSoulPath,

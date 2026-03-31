@@ -122,7 +122,7 @@ program
 
 program
   .command("init")
-  .description("初始化配置目录与 .env")
+  .description("初始化配置目录与结构化用户配置")
   .option("--workspace <labelOrPath>", "同时初始化一个 workspace 骨架")
   .option("--overwrite-skills", "强制覆盖已存在的技能文件（默认仅首次创建）")
   .action(async (options: { workspace?: string; overwriteSkills?: boolean }) => {
@@ -344,7 +344,7 @@ async function loadGenCommands() {
 // 主入口（异步）
 async function main() {
   // P0: 仅按需加载子命令，避免在"未初始化配置"时也强制 import 导致 CLI 直接崩溃。
-  // 例：用户首次使用时需要能运行 `msgcode init` 来生成 ~/.config/msgcode/.env。
+  // 例：用户首次使用时需要能运行 `msgcode init` 来生成 ~/.config/msgcode/*.json。
   const argv = process.argv.slice(2);
   const top = (argv[0] ?? "").toLowerCase();
 
@@ -592,8 +592,6 @@ async function restartManagedDaemon(): Promise<void> {
 }
 
 async function initBot(options: { workspace?: string; overwriteSkills?: boolean } = {}): Promise<void> {
-  const envFile = path.join(CONFIG_DIR, ".env");
-  const exampleFile = path.join(__dirname, "..", ".env.example");
   const { ensureGlobalFirstRun, ensureWorkspaceFirstRun } = await import("./runtime/first-run-init.js");
   const { getWorkspacePath } = await import("./cli/command-runner.js");
 
@@ -602,13 +600,18 @@ async function initBot(options: { workspace?: string; overwriteSkills?: boolean 
 
   const globalResult = await ensureGlobalFirstRun({
     configDir: CONFIG_DIR,
-    exampleEnvPath: exampleFile,
   });
 
-  if (globalResult.created.includes(envFile)) {
-    console.log(`已创建: ${envFile}`);
-  } else {
-    console.log(`已存在: ${envFile}`);
+  for (const filePath of [
+    path.join(CONFIG_DIR, "providers.json"),
+    path.join(CONFIG_DIR, "agent_defaults.json"),
+    path.join(CONFIG_DIR, "runtime_global.json"),
+  ]) {
+    if (globalResult.created.includes(filePath)) {
+      console.log(`已创建: ${filePath}`);
+      continue;
+    }
+    console.log(`已存在: ${filePath}`);
   }
 
   await copySkillsToUserConfig(options.overwriteSkills === true);
@@ -620,16 +623,17 @@ async function initBot(options: { workspace?: string; overwriteSkills?: boolean 
   }
 
   console.log("\n最短上手：");
-  console.log("1) 编辑 ~/.config/msgcode/.env：设置白名单 + FEISHU_APP_ID + FEISHU_APP_SECRET");
+  console.log("1) 编辑 ~/.config/msgcode/runtime_global.json：设置白名单 + FEISHU_APP_ID + FEISHU_APP_SECRET");
+  console.log("2) 编辑 ~/.config/msgcode/providers.json：设置 provider baseUrl/apiKey");
   if (options.workspace) {
-    console.log(`2) 检查 workspace：${getWorkspacePath(options.workspace)}`);
+    console.log(`3) 检查 workspace：${getWorkspacePath(options.workspace)}`);
+    console.log("4) 先跑：msgcode preflight");
+    console.log("5) 再启动：msgcode start");
+    console.log("6) 把机器人拉进飞书群，在群里发送：");
+  } else {
     console.log("3) 先跑：msgcode preflight");
     console.log("4) 再启动：msgcode start");
     console.log("5) 把机器人拉进飞书群，在群里发送：");
-  } else {
-    console.log("2) 先跑：msgcode preflight");
-    console.log("3) 再启动：msgcode start");
-    console.log("4) 把机器人拉进飞书群，在群里发送：");
   }
   console.log("   /bind acme/ops");
   console.log("   /start");

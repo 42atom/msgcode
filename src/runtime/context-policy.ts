@@ -15,6 +15,7 @@ import path from "node:path";
 import { estimateTotalTokens } from "../budget.js";
 import { getInputBudgetFromCapabilities, resolveRuntimeCapabilities } from "../capabilities.js";
 import { resolveSoulContext } from "../config/souls.js";
+import { resolveGlobalAgentProvider } from "../config/user-config.js";
 import { logger } from "../logger/index.js";
 import {
     loadWindow,
@@ -398,8 +399,8 @@ export async function assembleAgentContext(
 }
 
 function resolveContextAgentProvider(agentProvider?: string): string {
-    const raw = (agentProvider || process.env.AGENT_BACKEND || "").trim();
-    return raw || "agent-backend";
+    const raw = (agentProvider || "").trim();
+    return raw || resolveGlobalAgentProvider();
 }
 
 async function loadWorkstateContext(

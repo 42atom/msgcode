@@ -24,6 +24,10 @@ import type { ToolName, ToolingMode } from "../tools/types.js";
 import { GHOST_TOOL_NAMES } from "../runners/ghost-mcp-contract.js";
 import { atomicWriteFile } from "../runtime/fs-atomic.js";
 import { resolveConfiguredLocalBackendId } from "../local-backend/registry.js";
+import {
+  resolveActiveAgentLane,
+  resolveConfiguredApiProviderId as resolveGlobalApiProviderId,
+} from "./user-config.js";
 
 type LegacyAgentProviderAlias = "lmstudio" | "llama" | "claude";
 type StoredAgentProvider = AgentProvider | LegacyAgentProviderAlias;
@@ -487,26 +491,7 @@ function getStoredProviderConfigKey(lane: ModelLane): StoredProviderConfigKey {
 }
 
 function resolveConfiguredApiProviderId(): string | undefined {
-  const explicitApiProvider = normalizeStoredProviderValue(
-    (process.env.MSGCODE_API_PROVIDER || "").trim().toLowerCase(),
-  );
-  if (explicitApiProvider) {
-    return explicitApiProvider;
-  }
-
-  const legacyAgentBackend = normalizeStoredProviderValue(
-    (process.env.AGENT_BACKEND || "").trim().toLowerCase(),
-  );
-  if (
-    legacyAgentBackend &&
-    legacyAgentBackend !== "agent-backend" &&
-    legacyAgentBackend !== "lmstudio" &&
-    legacyAgentBackend !== "omlx"
-  ) {
-    return legacyAgentBackend;
-  }
-
-  return undefined;
+  return normalizeStoredProviderValue(resolveGlobalApiProviderId());
 }
 
 function getProviderBindingPatch(provider: AgentProvider): Partial<WorkspaceConfig> {
@@ -960,11 +945,7 @@ function readStoredModelValue(
 }
 
 function resolveActiveAgentLaneFromEnv(): ModelLane {
-  const raw = (process.env.AGENT_BACKEND || "").trim().toLowerCase();
-  if (!raw || raw === "agent-backend" || raw === "local-openai" || raw === "lmstudio" || raw === "omlx") {
-    return "local";
-  }
-  return "api";
+  return resolveActiveAgentLane() === "api" ? "api" : "local";
 }
 
 export async function getBackendLane(projectDir: string): Promise<BackendLane> {

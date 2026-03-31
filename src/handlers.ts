@@ -17,6 +17,7 @@ import { clearTtsPrefs, getTtsPrefs, getVoiceReplyMode, setTtsPrefs, setVoiceRep
 import { logger } from "./logger/index.js";
 import { getPrimaryOwnerIdsForChannel } from "./config.js";
 import { loadWorkspaceConfig, getRuntimeKind, getTmuxClient, getPolicyMode, getCurrentLaneModel } from "./config/workspace.js";
+import { resolveAgentFeatures, resolveGlobalAgentProvider as resolveStructuredGlobalAgentProvider } from "./config/user-config.js";
 // P5.5: 关键词主触发已禁用，不再 import detectAutoSkill/runAutoSkill
 // import { detectAutoSkill, normalizeSkillId, runAutoSkill, runSkill } from "./skills/auto.js";
 
@@ -57,10 +58,7 @@ export function resolveTmuxPolicyBlockResult(
 }
 
 function resolveGlobalAgentProvider(): string {
-    const raw = (process.env.AGENT_BACKEND || "").trim();
-    // P5.7-R9-T6: 默认回退到 agent-backend（中性语义）
-    if (!raw) return "agent-backend";
-    return raw;
+    return resolveStructuredGlobalAgentProvider();
 }
 
 function normalizeWhitespace(input: string): string {
@@ -388,12 +386,12 @@ export class RuntimeRouterHandler implements CommandHandler {
                 const configuredTtsModel = context.projectDir
                   ? await getCurrentLaneModel(context.projectDir, "tts")
                   : undefined;
-                const backendEnv = (configuredTtsModel || process.env.TTS_BACKEND || "").trim().toLowerCase();
+                const backendEnv = (configuredTtsModel || "").trim().toLowerCase();
                 const ttsMode =
                     backendEnv === "qwen"
                         ? "strict:qwen"
                         : "auto:qwen";
-                const refAudio = (process.env.QWEN_TTS_REF_AUDIO || "").trim();
+                const refAudio = resolveAgentFeatures().qwenTtsRefAudio || "";
                 return {
                     success: true,
                     response: [
@@ -493,7 +491,7 @@ export class RuntimeRouterHandler implements CommandHandler {
                     return { success: false, error: "缺少工作区路径（projectDir），无法写入 TTS 产物" };
                 }
                 try {
-                    const useMcp = process.env.AGENT_ENABLE_MCP === "1";
+                    const useMcp = resolveAgentFeatures().enableMcp;
                     const personaContent = undefined;
                     const answer = await runAgentChat({
                         prompt: question,
@@ -600,7 +598,7 @@ export class RuntimeRouterHandler implements CommandHandler {
 
         // 单源化：Agent Backend 仅从全局 AGENT_BACKEND 读取
         const provider = resolveGlobalAgentProvider();
-        const providerSource = process.env.AGENT_BACKEND ? "env" : "default";
+        const providerSource = "json";
         const run = beginRun({
             source: "message",
             kind: "light",
@@ -754,7 +752,7 @@ export class RuntimeRouterHandler implements CommandHandler {
 
             // 自动语音回复：不在 handler 内阻塞生成（避免"很久不回复"）
             if (voiceMode !== "text") {
-                const maxChars = parseInt(process.env.TTS_AUTO_MAX_CHARS || "240", 10);
+                const maxChars = resolveAgentFeatures().ttsAutoMaxChars;
                 const speakText = clean.length > maxChars ? clean.slice(0, maxChars) : clean;
 
                 logger.info("Agent Backend 返回 TTS defer", {

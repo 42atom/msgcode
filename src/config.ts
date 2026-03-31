@@ -1,12 +1,7 @@
 /**
  * msgcode: 配置加载模块
  *
- * 从 .env 文件加载配置，提供类型安全的配置访问
- *
- * 配置优先级：
- * 1. ~/.config/msgcode/.env（用户配置，优先）
- * 2. 项目根目录 .env（项目配置，后备）
- * 3. 环境变量（系统环境，兜底）
+ * 从 ~/.config/msgcode/*.json 加载结构化用户配置
  */
 
 import { readFeishuEnvConfig } from "./config/feishu-env.js";
@@ -14,6 +9,7 @@ import { ensureEnvBootstrapped } from "./config/env-bootstrap.js";
 import { readGroupRoutesFromEnv, type GroupConfig } from "./config/group-routes-env.js";
 import { readLmstudioEnvConfig } from "./config/lmstudio-env.js";
 import { readOwnerEnvConfig } from "./config/owner-env.js";
+import { resolveRuntimeGlobalConfig } from "./config/user-config.js";
 import { isIdentifierWhitelisted, readWhitelistEnv, type WhitelistConfig } from "./config/whitelist-env.js";
 import { DEFAULT_WORKSPACE_DIRNAME, getWorkspaceRootFromEnvOrDefault } from "./config/workspace-root.js";
 import { parseRuntimeTransports, type RuntimeTransport } from "./config/transports.js";
@@ -95,7 +91,7 @@ function parseNumber(value: string | undefined, fallback: number): number {
 }
 
 function parseDefaultWorkspaceDir(): string {
-    const raw = (process.env.MSGCODE_DEFAULT_WORKSPACE_DIR || "").trim();
+    const raw = (resolveRuntimeGlobalConfig().defaultWorkspaceDir || "").trim();
     const dir = raw || DEFAULT_WORKSPACE_DIRNAME;
     // 仅允许相对路径片段（与 /bind 一致：禁止 /、..、~）
     if (dir.startsWith("/") || dir.includes("..") || dir.includes("~")) {
@@ -113,14 +109,15 @@ export function loadConfig(): Config {
 
     const transports = parseRuntimeTransports();
     const lmstudioEnv = readLmstudioEnvConfig();
+    const runtimeGlobal = resolveRuntimeGlobalConfig();
 
     const whitelist = readWhitelistEnv({ isTest });
     const ownerConfig = readOwnerEnvConfig({ isTest });
-    const supervisorEnabled = process.env.SUPERVISOR_ENABLED
-        ? parseBool(process.env.SUPERVISOR_ENABLED)
+    const supervisorEnabled = typeof runtimeGlobal.supervisorEnabled === "boolean"
+        ? runtimeGlobal.supervisorEnabled
         : !isTest;
-    const supervisorTemperature = parseNumber(process.env.SUPERVISOR_TEMPERATURE, 0.1);
-    const supervisorMaxTokens = Math.max(32, Math.floor(parseNumber(process.env.SUPERVISOR_MAX_TOKENS, 300)));
+    const supervisorTemperature = runtimeGlobal.supervisorTemperature ?? 0.1;
+    const supervisorMaxTokens = Math.max(32, Math.floor(runtimeGlobal.supervisorMaxTokens ?? 300));
 
     const groupRoutes = readGroupRoutesFromEnv();
 
@@ -144,14 +141,14 @@ export function loadConfig(): Config {
         transports,
         whitelist,
         groupRoutes,
-        logLevel: (process.env.LOG_LEVEL as Config["logLevel"]) || "info",
+        logLevel: runtimeGlobal.logLevel || "info",
         // E08: 工作空间根目录配置
         workspaceRoot: getWorkspaceRootFromEnvOrDefault(),
         defaultWorkspaceDir: parseDefaultWorkspaceDir(),
         lmstudioBaseUrl: lmstudioEnv.baseUrl,
         lmstudioModel: lmstudioEnv.model,
-        agentSystemPrompt: process.env.AGENT_SYSTEM_PROMPT,
-        agentSystemPromptFile: process.env.AGENT_SYSTEM_PROMPT_FILE,
+        agentSystemPrompt: runtimeGlobal.agentSystemPrompt,
+        agentSystemPromptFile: runtimeGlobal.agentSystemPromptFile,
         lmstudioTimeoutMs: lmstudioEnv.timeoutMs,
         lmstudioMaxTokens: lmstudioEnv.maxTokens,
         lmstudioApiKey: lmstudioEnv.apiKey,
