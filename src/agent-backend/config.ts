@@ -11,10 +11,10 @@
  * 4. 任何新增后端必须先接入统一配置解析，再接入执行链路
  */
 
-import { config } from "../config.js";
 import {
     resolveApiProviderRuntime,
-    resolveGlobalAgentProvider,
+    resolveRuntimeProviderRecord,
+    type UserProviderRecord,
 } from "../config/user-config.js";
 import { resolveLocalBackendRuntime } from "../local-backend/registry.js";
 import type { AgentBackendId, AgentBackendRuntime } from "./types.js";
@@ -179,12 +179,13 @@ export const MODEL_ALIAS_SET = new Set([
  * 标准化模型覆盖值
  *
  * 规则：
- * - 空字符串/别名返回 undefined（触发自动模型解析）
+ * - 空字符串/别名/auto 返回 undefined（触发自动模型解析）
  * - 其他值按真实模型 ID 透传
  */
 export function normalizeModelOverride(model?: string): string | undefined {
     const normalized = (model || "").trim();
     if (!normalized) return undefined;
+    if (normalized.toLowerCase() === "auto") return undefined;
     if (MODEL_ALIAS_SET.has(normalized.toLowerCase())) return undefined;
     return normalized;
 }
@@ -234,6 +235,19 @@ export function normalizeAgentBackendId(raw?: string): AgentBackendId {
     return "local-openai";
 }
 
+function resolveRuntimeBackendId(provider: Pick<UserProviderRecord, "id" | "kind" | "protocol">): AgentBackendId {
+    if (provider.kind === "local") {
+        return "local-openai";
+    }
+    if (provider.protocol === "anthropic-compatible") {
+        return "minimax";
+    }
+    if (provider.id === "deepseek") {
+        return "deepseek";
+    }
+    return "openai";
+}
+
 // ============================================
 // 主配置解析入口
 // ============================================
@@ -250,51 +264,29 @@ export function normalizeAgentBackendId(raw?: string): AgentBackendId {
  * @returns AgentBackendRuntime 配置对象
  */
 export function resolveAgentBackendRuntime(rawBackend?: string): AgentBackendRuntime {
-    const configuredBackend = rawBackend || resolveGlobalAgentProvider();
-    const id = normalizeAgentBackendId(configuredBackend);
-    const defaultTimeout = typeof config.lmstudioTimeoutMs === "number" && !Number.isNaN(config.lmstudioTimeoutMs)
-        ? config.lmstudioTimeoutMs
-        : 120_000;
+    const provider = resolveRuntimeProviderRecord(rawBackend);
+    const id = resolveRuntimeBackendId(provider);
+    const defaultTimeout = 120_000;
 
-    if (id === "minimax") {
-        const runtime = resolveApiProviderRuntime("minimax");
+    if (provider.kind === "api") {
+        const runtime = resolveApiProviderRuntime(provider.id);
         return {
             id,
-            baseUrl: (runtime.anthropicBaseUrl || runtime.baseUrl).trim(),
-            apiKey: runtime.apiKey,
-            model: runtime.model,
-            timeoutMs: runtime.timeoutMs || defaultTimeout,
-            nativeApiEnabled: false,
-        };
-    }
-
-    if (id === "openai") {
-        const runtime = resolveApiProviderRuntime("openai");
-        return {
-            id,
+            providerId: provider.id,
             baseUrl: runtime.baseUrl.trim(),
             apiKey: runtime.apiKey,
             model: runtime.model,
             timeoutMs: runtime.timeoutMs || defaultTimeout,
             nativeApiEnabled: false,
+            chatCompletionsPath: runtime.chatCompletionsPath,
+            modelsListPath: runtime.modelsListPath,
         };
     }
 
-    if (id === "deepseek") {
-        const runtime = resolveApiProviderRuntime("deepseek");
-        return {
-            id,
-            baseUrl: runtime.baseUrl.trim(),
-            apiKey: runtime.apiKey,
-            model: runtime.model,
-            timeoutMs: runtime.timeoutMs || defaultTimeout,
-            nativeApiEnabled: false,
-        };
-    }
-
-    const localRuntime = resolveLocalBackendRuntime(rawBackend);
+    const localRuntime = resolveLocalBackendRuntime(provider.id);
     return {
         id: "local-openai",
+        providerId: provider.id,
         baseUrl: localRuntime.baseUrl,
         apiKey: localRuntime.apiKey,
         model: localRuntime.model,

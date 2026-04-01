@@ -26,11 +26,13 @@ export type AgentBackendId = "local-openai" | "openai" | "minimax" | "deepseek";
  */
 export interface AgentBackendRuntime {
     id: AgentBackendId;
+    providerId: string;
     baseUrl: string;
     apiKey?: string;
     model?: string;
     timeoutMs: number;
     nativeApiEnabled: boolean;
+    chatCompletionsPath?: string;
     localBackendId?: LocalAgentBackendId;
     supportsModelLifecycle?: boolean;
     modelsListPath?: string;

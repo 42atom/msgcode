@@ -5,39 +5,28 @@ import {
   getMsgcodeCacheDir,
   getMsgcodeConfigDir,
 } from "./config-root.js";
+import {
+  getProviderCatalogEntry,
+  resolveProviderChatCompletionsPath,
+  resolveProviderDefaultFallbackModel,
+  resolveProviderModelsListPath,
+  type ProviderCatalogEntry,
+  type ProviderKind,
+  type ProviderProtocol,
+} from "./provider-catalog.js";
 
 ////// 用户配置真相文件
 
-export type UserApiProviderId = "openai" | "minimax" | "deepseek";
-export type UserLocalProviderId = "lmstudio" | "omlx";
+export type UserApiProviderId = string;
+export type UserLocalProviderId = string;
 export type UserProviderId = UserApiProviderId | UserLocalProviderId;
 export type UserAgentLane = "api" | "local" | "tmux";
 export type UserModelSlot = "text" | "vision" | "tts" | "asr" | "embedding";
 export type UserTmuxClient = "codex" | "claude-code";
 
-export interface UserProviderConnection {
-  baseUrl?: string;
-}
-
-export interface UserProviderAuth {
-  apiKey?: string;
-}
-
-export interface UserProviderRuntime {
-  driver?: string;
-  discovery?: string;
-  anthropicBaseUrl?: string;
-  timeoutMs?: number;
-  maxTokens?: number;
-  nativeApiEnabled?: boolean;
-  supportsModelLifecycle?: boolean;
-  modelsListPath?: string;
-  modelsStatusPath?: string;
-}
-
 export interface ProviderModelRecord {
   id: string;
-  label: string;
+  name: string;
   enabled: boolean;
   discovered: boolean;
   capabilities?: Partial<Record<Exclude<UserModelSlot, "asr">, boolean>>;
@@ -48,14 +37,14 @@ export interface ProviderModelRecord {
 
 export interface UserProviderRecord {
   id: string;
-  kind: "api" | "local";
-  type: string;
-  label: string;
+  name: string;
+  kind: ProviderKind;
+  protocol: ProviderProtocol;
+  baseUrl: string;
+  apiKey: string;
   enabled: boolean;
-  connection?: UserProviderConnection;
-  auth?: UserProviderAuth;
-  runtime?: UserProviderRuntime;
-  models?: Record<string, ProviderModelRecord>;
+  fallbackTextModel?: string;
+  models: Record<string, ProviderModelRecord>;
 }
 
 export interface UserProvidersConfig {
@@ -64,14 +53,9 @@ export interface UserProvidersConfig {
   providers: Record<string, UserProviderRecord>;
 }
 
-export interface UserAgentDefaultSlot {
-  provider?: string;
-  model?: string;
-}
-
 export interface UserAgentDefaultBranch {
   provider?: string;
-  slots?: Partial<Record<UserModelSlot, UserAgentDefaultSlot>>;
+  slots?: Partial<Record<UserModelSlot, { provider?: string; model?: string }>>;
 }
 
 export interface UserAgentDefaultsConfig {
@@ -145,17 +129,20 @@ export interface ProviderCatalogCache {
 }
 
 export interface ResolvedApiProviderRuntime {
-  providerId: UserApiProviderId;
+  providerId: string;
   baseUrl: string;
-  anthropicBaseUrl?: string;
+  protocol: ProviderProtocol;
   apiKey: string;
   model?: string;
   timeoutMs?: number;
+  chatCompletionsPath: string;
+  modelsListPath: string;
   source: "json";
 }
 
 export interface ResolvedLocalProviderRuntime {
-  providerId: UserLocalProviderId;
+  providerId: string;
+  protocol: ProviderProtocol;
   baseUrl: string;
   apiKey?: string;
   model?: string;
@@ -291,102 +278,44 @@ function getCurrentTimestamp(): number {
   return Date.now();
 }
 
+function buildProviderRecordFromCatalog(entry: ProviderCatalogEntry): UserProviderRecord {
+  return {
+    id: entry.id,
+    name: entry.name,
+    kind: entry.kind,
+    protocol: entry.protocol,
+    baseUrl: entry.baseUrl,
+    apiKey: "",
+    enabled: entry.id === "minimax" || entry.id === "lmstudio",
+    fallbackTextModel: resolveProviderDefaultFallbackModel({
+      providerId: entry.id,
+      kind: entry.kind,
+    }),
+    models: {},
+  };
+}
+
 export function buildDefaultProvidersConfig(): UserProvidersConfig {
+  const builtins = [
+    "minimax",
+    "lmstudio",
+  ]
+    .map((providerId) => {
+      const entry = getProviderCatalogEntry(providerId);
+      if (!entry) {
+        throw new Error(`provider catalog 缺少 ${providerId}`);
+      }
+      return entry;
+    })
+    .reduce<Record<string, UserProviderRecord>>((providers, entry) => {
+      providers[entry.id] = buildProviderRecordFromCatalog(entry);
+      return providers;
+    }, {});
+
   return {
     version: USER_CONFIG_VERSION,
     updatedAtMs: 0,
-    providers: {
-      openai: {
-        id: "openai",
-        kind: "api",
-        type: "openai",
-        label: "OpenAI",
-        enabled: false,
-        connection: {
-          baseUrl: "https://api.openai.com/v1",
-        },
-        auth: {
-          apiKey: "",
-        },
-        models: {},
-      },
-      minimax: {
-        id: "minimax",
-        kind: "api",
-        type: "minimax",
-        label: "MiniMax",
-        enabled: true,
-        connection: {
-          baseUrl: "https://api.minimax.chat",
-        },
-        auth: {
-          apiKey: "",
-        },
-        runtime: {
-          anthropicBaseUrl: "https://api.minimax.io/anthropic",
-        },
-        models: {},
-      },
-      deepseek: {
-        id: "deepseek",
-        kind: "api",
-        type: "deepseek",
-        label: "DeepSeek",
-        enabled: false,
-        connection: {
-          baseUrl: "https://api.deepseek.com",
-        },
-        auth: {
-          apiKey: "",
-        },
-        models: {},
-      },
-      lmstudio: {
-        id: "lmstudio",
-        kind: "local",
-        type: "lmstudio",
-        label: "LM Studio",
-        enabled: true,
-        connection: {
-          baseUrl: "http://127.0.0.1:1234",
-        },
-        auth: {
-          apiKey: "",
-        },
-        runtime: {
-          driver: "openai-compatible",
-          discovery: "http",
-          nativeApiEnabled: true,
-          supportsModelLifecycle: true,
-          modelsListPath: "/api/v1/models",
-          timeoutMs: DEFAULT_LOCAL_TIMEOUT_MS,
-        },
-        models: {},
-      },
-      omlx: {
-        id: "omlx",
-        kind: "local",
-        type: "omlx",
-        label: "OMLX",
-        enabled: false,
-        connection: {
-          baseUrl: "http://127.0.0.1:8000",
-        },
-        auth: {
-          apiKey: "",
-        },
-        runtime: {
-          driver: "openai-compatible",
-          discovery: "http",
-          nativeApiEnabled: false,
-          supportsModelLifecycle: false,
-          modelsListPath: "/v1/models",
-          modelsStatusPath: "/v1/models/status",
-          timeoutMs: DEFAULT_LOCAL_TIMEOUT_MS,
-        },
-        models: {},
-      },
-    },
+    providers: builtins,
   };
 }
 
@@ -398,17 +327,9 @@ export function buildDefaultAgentDefaultsConfig(): UserAgentDefaultsConfig {
     defaults: {
       api: {
         provider: "minimax",
-        slots: {
-          text: { model: "MiniMax-M1" },
-        },
       },
       local: {
         provider: "lmstudio",
-        slots: {
-          text: { model: "auto" },
-          vision: { model: "auto" },
-          embedding: { model: "auto" },
-        },
       },
       tmux: {
         client: "codex",
@@ -431,7 +352,7 @@ export function buildDefaultRuntimeGlobalConfig(): UserRuntimeGlobalConfig {
       defaultDir: "default",
     },
     transports: {
-      enabled: ["feishu"],
+      enabled: [],
       feishu: {
         appId: "",
         appSecret: "",
@@ -512,6 +433,16 @@ function assertStructuredConfigPresent(filePath: string, label: string, env: Nod
     return;
   }
   throw buildMissingConfigError(filePath, label);
+}
+
+function isLocalProviderAlias(providerId: string): boolean {
+  return [
+    "agent-backend",
+    "local-openai",
+    "llama",
+    "claude",
+    "none",
+  ].includes(providerId);
 }
 
 export function readProvidersConfig(env: NodeJS.ProcessEnv = process.env): UserProvidersConfig {
@@ -603,13 +534,52 @@ export async function writeProviderCatalogCache(
   );
 }
 
-function resolveProviderRecord(providerId: string, env: NodeJS.ProcessEnv = process.env): UserProviderRecord {
-  const providers = readProvidersConfig(env);
-  const record = providers.providers[providerId];
+export function findProviderRecord(
+  providerId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): UserProviderRecord | undefined {
+  const normalized = trimString(providerId);
+  if (!normalized) {
+    return undefined;
+  }
+  return readProvidersConfig(env).providers[normalized];
+}
+
+export function resolveProviderRecord(
+  providerId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): UserProviderRecord {
+  const normalized = trimString(providerId);
+  if (!normalized) {
+    throw new Error("providers.json 缺少 provider id");
+  }
+  const record = findProviderRecord(normalized, env);
   if (!record) {
-    throw new Error(`providers.json 缺少 provider: ${providerId}`);
+    throw new Error(`providers.json 缺少 provider: ${normalized}`);
   }
   return record;
+}
+
+export function resolveActiveAgentProviderId(env: NodeJS.ProcessEnv = process.env): UserProviderId {
+  const lane = resolveActiveAgentLane(env);
+  if (lane === "api") {
+    return resolveConfiguredApiProviderId(env);
+  }
+  return resolveConfiguredLocalProviderId(env);
+}
+
+export function resolveRuntimeProviderRecord(
+  rawProvider?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): UserProviderRecord {
+  const normalized = trimString(rawProvider)?.toLowerCase();
+  if (!normalized) {
+    return resolveProviderRecord(resolveActiveAgentProviderId(env), env);
+  }
+  if (isLocalProviderAlias(normalized)) {
+    return resolveProviderRecord(resolveConfiguredLocalProviderId(env), env);
+  }
+  return resolveProviderRecord(normalized, env);
 }
 
 function requireProviderString(
@@ -624,13 +594,12 @@ function requireProviderString(
   return normalized;
 }
 
-function resolveAgentSlotModel(
-  lane: "api" | "local",
-  slot: UserModelSlot,
-  env: NodeJS.ProcessEnv = process.env,
-): string | undefined {
-  const defaults = readAgentDefaultsConfig(env);
-  return trimString(defaults.defaults[lane].slots?.[slot]?.model);
+function resolveProviderTimeoutMs(provider: UserProviderRecord): number | undefined {
+  return provider.kind === "local" ? DEFAULT_LOCAL_TIMEOUT_MS : undefined;
+}
+
+function resolveProviderFallbackModel(provider: UserProviderRecord): string | undefined {
+  return trimString(provider.fallbackTextModel);
 }
 
 export function resolveActiveAgentLane(env: NodeJS.ProcessEnv = process.env): UserAgentLane {
@@ -644,7 +613,7 @@ export function resolveActiveAgentLane(env: NodeJS.ProcessEnv = process.env): Us
 
 export function resolveConfiguredApiProviderId(env: NodeJS.ProcessEnv = process.env): UserApiProviderId {
   const providerId = trimString(readAgentDefaultsConfig(env).defaults.api.provider);
-  if (providerId === "openai" || providerId === "minimax" || providerId === "deepseek") {
+  if (providerId) {
     return providerId;
   }
   throw new Error("agent_defaults.json 缺少 defaults.api.provider");
@@ -652,7 +621,7 @@ export function resolveConfiguredApiProviderId(env: NodeJS.ProcessEnv = process.
 
 export function resolveConfiguredLocalProviderId(env: NodeJS.ProcessEnv = process.env): UserLocalProviderId {
   const providerId = trimString(readAgentDefaultsConfig(env).defaults.local.provider);
-  if (providerId === "lmstudio" || providerId === "omlx") {
+  if (providerId) {
     return providerId;
   }
   throw new Error("agent_defaults.json 缺少 defaults.local.provider");
@@ -686,11 +655,22 @@ export function resolveApiProviderRuntime(
 
   return {
     providerId: resolvedProviderId,
-    baseUrl: requireProviderString(provider.connection?.baseUrl, "connection.baseUrl", resolvedProviderId),
-    anthropicBaseUrl: trimString(provider.runtime?.anthropicBaseUrl),
-    apiKey: requireProviderString(provider.auth?.apiKey, "auth.apiKey", resolvedProviderId),
-    model: resolveAgentSlotModel("api", "text", env),
-    timeoutMs: parsePositiveInt(provider.runtime?.timeoutMs),
+    baseUrl: requireProviderString(provider.baseUrl, "baseUrl", resolvedProviderId),
+    protocol: provider.protocol,
+    apiKey: requireProviderString(provider.apiKey, "apiKey", resolvedProviderId),
+    model: resolveProviderFallbackModel(provider),
+    timeoutMs: resolveProviderTimeoutMs(provider),
+    chatCompletionsPath: resolveProviderChatCompletionsPath({
+      kind: provider.kind,
+      protocol: provider.protocol,
+      baseUrl: provider.baseUrl,
+    }),
+    modelsListPath: resolveProviderModelsListPath({
+      providerId: provider.id,
+      kind: provider.kind,
+      protocol: provider.protocol,
+      baseUrl: provider.baseUrl,
+    }),
     source: "json",
   };
 }
@@ -707,17 +687,21 @@ export function resolveLocalProviderRuntime(
 
   return {
     providerId: resolvedProviderId,
-    baseUrl: requireProviderString(provider.connection?.baseUrl, "connection.baseUrl", resolvedProviderId),
-    apiKey: trimString(provider.auth?.apiKey),
-    model: resolveAgentSlotModel("local", "text", env),
-    visionModel: resolveAgentSlotModel("local", "vision", env),
-    embeddingModel: resolveAgentSlotModel("local", "embedding", env),
-    timeoutMs: parsePositiveInt(provider.runtime?.timeoutMs) ?? DEFAULT_LOCAL_TIMEOUT_MS,
-    maxTokens: parsePositiveInt(provider.runtime?.maxTokens),
-    nativeApiEnabled: provider.runtime?.nativeApiEnabled !== false,
-    supportsModelLifecycle: provider.runtime?.supportsModelLifecycle !== false,
-    modelsListPath: trimString(provider.runtime?.modelsListPath) || "/api/v1/models",
-    modelsStatusPath: trimString(provider.runtime?.modelsStatusPath),
+    protocol: provider.protocol,
+    baseUrl: requireProviderString(provider.baseUrl, "baseUrl", resolvedProviderId),
+    apiKey: trimString(provider.apiKey),
+    model: resolveProviderFallbackModel(provider),
+    visionModel: "auto",
+    embeddingModel: "auto",
+    timeoutMs: resolveProviderTimeoutMs(provider) ?? DEFAULT_LOCAL_TIMEOUT_MS,
+    nativeApiEnabled: true,
+    supportsModelLifecycle: provider.id === "lmstudio",
+    modelsListPath: resolveProviderModelsListPath({
+      providerId: provider.id,
+      kind: provider.kind,
+      protocol: provider.protocol,
+      baseUrl: provider.baseUrl,
+    }),
     source: "json",
   };
 }

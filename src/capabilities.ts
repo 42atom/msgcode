@@ -13,7 +13,8 @@
 
 import {
     resolveApiProviderRuntime,
-    resolveGlobalAgentProvider,
+    resolveRuntimeProviderRecord,
+    type UserProviderRecord,
 } from "./config/user-config.js";
 import {
     resolveLocalBackendRuntime,
@@ -66,15 +67,33 @@ export type RuntimeCapabilitySource =
  */
 export interface RuntimeCapabilities extends ModelCapabilities {
     provider: AgentCapabilityProvider;
+    providerId: string;
     model?: string;
     source: RuntimeCapabilitySource;
     cacheHit: boolean;
 }
 
+export interface RuntimeProviderProbeModel {
+    id: string;
+    label: string;
+}
+
+export interface RuntimeProviderProbeResult {
+    providerId: string;
+    kind: "api" | "local";
+    status: "ok" | "error";
+    message: string;
+    latencyMs: number;
+    checkedAtMs: number;
+    modelCount: number;
+    suggestedTextModel?: string;
+    models: RuntimeProviderProbeModel[];
+}
+
 /**
  * Budget target types (用于 context budgeting)
  *
- * 注意：这是 budget/capabilities 的目标分类，不是完整意义上的 provider registry
+ * 注意：这是 budget/capabilities 的目标分类，不是完整意义上的 provider 配置真相
  * - "lmstudio": 本地模型 provider
  * - "codex" / "claude-code": tmux runners
  */
@@ -172,6 +191,7 @@ const CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface RuntimeCapabilityContext {
     provider: AgentCapabilityProvider;
+    providerId: string;
     localBackendId?: LocalAgentBackendId;
     model?: string;
     baseUrl?: string;
@@ -243,6 +263,7 @@ export async function resolveRuntimeCapabilities(params?: {
 
     const cacheKey = [
         runtime.provider,
+        runtime.providerId,
         runtime.localBackendId || "",
         runtime.baseUrl || "",
         runtime.model || "",
@@ -290,6 +311,7 @@ export async function resolveRuntimeCapabilities(params?: {
 
     const resolved: Omit<RuntimeCapabilities, "cacheHit"> = {
         provider: runtime.provider,
+        providerId: runtime.providerId,
         model: runtime.model,
         source,
         contextWindowTokens: selectedCaps.contextWindowTokens,
@@ -309,24 +331,17 @@ export async function resolveRuntimeCapabilities(params?: {
 // Runtime Resolver
 // ============================================
 
-function normalizeAgentCapabilityProvider(raw?: string): AgentCapabilityProvider {
-    const normalized = (raw || "").trim().toLowerCase();
-    if (
-        !normalized ||
-        normalized === "lmstudio" ||
-        normalized === "omlx" ||
-        normalized === "agent-backend" ||
-        normalized === "local-openai" ||
-        normalized === "llama" ||
-        normalized === "claude" ||
-        normalized === "none"
-    ) {
+function resolveCapabilityProvider(provider: Pick<UserProviderRecord, "id" | "kind" | "protocol">): AgentCapabilityProvider {
+    if (provider.kind === "local") {
         return "local-openai";
     }
-    if (normalized === "openai") return "openai";
-    if (normalized === "minimax") return "minimax";
-    if (normalized === "deepseek") return "deepseek";
-    return "local-openai";
+    if (provider.protocol === "anthropic-compatible") {
+        return "minimax";
+    }
+    if (provider.id === "deepseek") {
+        return "deepseek";
+    }
+    return "openai";
 }
 
 function normalizeBaseUrl(raw?: string): string | undefined {
@@ -350,45 +365,27 @@ function parsePositiveInt(raw?: string): number | undefined {
 }
 
 function resolveRuntimeCapabilityContext(rawProvider?: string, modelOverride?: string): RuntimeCapabilityContext {
-    const provider = normalizeAgentCapabilityProvider(rawProvider || resolveGlobalAgentProvider());
+    const providerRecord = resolveRuntimeProviderRecord(rawProvider);
+    const provider = resolveCapabilityProvider(providerRecord);
     const overrideModel = (modelOverride || "").trim();
 
-    if (provider === "minimax") {
-        const runtime = resolveApiProviderRuntime("minimax");
+    if (providerRecord.kind === "api") {
+        const runtime = resolveApiProviderRuntime(providerRecord.id);
         return {
             provider,
-            baseUrl: normalizeBaseUrl(runtime.anthropicBaseUrl || runtime.baseUrl),
-            apiKey: runtime.apiKey,
-            model: overrideModel || runtime.model,
-            timeoutMs: runtime.timeoutMs || 120000,
-        };
-    }
-
-    if (provider === "openai") {
-        const runtime = resolveApiProviderRuntime("openai");
-        return {
-            provider,
+            providerId: providerRecord.id,
             baseUrl: normalizeBaseUrl(runtime.baseUrl),
             apiKey: runtime.apiKey,
             model: overrideModel || runtime.model,
             timeoutMs: runtime.timeoutMs || 120000,
+            modelsListPath: runtime.modelsListPath,
         };
     }
 
-    if (provider === "deepseek") {
-        const runtime = resolveApiProviderRuntime("deepseek");
-        return {
-            provider,
-            baseUrl: normalizeBaseUrl(runtime.baseUrl),
-            apiKey: runtime.apiKey,
-            model: overrideModel || runtime.model,
-            timeoutMs: runtime.timeoutMs || 120000,
-        };
-    }
-
-    const localRuntime = resolveLocalBackendRuntime(rawProvider);
+    const localRuntime = resolveLocalBackendRuntime(providerRecord.id);
     return {
-        provider: "local-openai",
+        provider,
+        providerId: providerRecord.id,
         localBackendId: localRuntime.id,
         baseUrl: normalizeBaseUrl(localRuntime.baseUrl),
         apiKey: localRuntime.apiKey,
@@ -551,7 +548,7 @@ async function resolveContextWindowFromApi(runtime: RuntimeCapabilityContext): P
 
     const url = runtime.provider === "local-openai"
         ? `${baseUrl}${runtime.modelsListPath || "/api/v1/models"}`
-        : `${baseUrl}/v1/models`;
+        : `${baseUrl}${runtime.modelsListPath || "/v1/models"}`;
     const headers = runtime.apiKey
         ? { authorization: `Bearer ${runtime.apiKey}` }
         : undefined;
@@ -561,4 +558,157 @@ async function resolveContextWindowFromApi(runtime: RuntimeCapabilityContext): P
         headers,
     });
     return extractContextWindowFromModelList(payload, runtime.model);
+}
+
+function extractProbeModelsFromPayload(payload: unknown): RuntimeProviderProbeModel[] {
+    const payloadRecord = asRecord(payload);
+    if (!payloadRecord) return [];
+
+    const data = Array.isArray(payloadRecord.data) ? payloadRecord.data : [];
+    const models = Array.isArray(payloadRecord.models) ? payloadRecord.models : [];
+    const collected: RuntimeProviderProbeModel[] = [];
+    const seen = new Set<string>();
+
+    for (const item of data) {
+        const record = asRecord(item);
+        if (!record) continue;
+        const id = typeof record.id === "string" ? record.id.trim() : "";
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        collected.push({
+            id,
+            label: typeof record.label === "string" && record.label.trim() ? record.label.trim() : id,
+        });
+    }
+
+    for (const item of models) {
+        const record = asRecord(item);
+        if (!record) continue;
+        const id = typeof record.key === "string"
+            ? record.key.trim()
+            : typeof record.id === "string"
+                ? record.id.trim()
+                : "";
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        collected.push({
+            id,
+            label: typeof record.name === "string" && record.name.trim() ? record.name.trim() : id,
+        });
+    }
+
+    return collected;
+}
+
+async function fetchProbePayload(params: {
+    providerId: string;
+    url: string;
+    timeoutMs: number;
+    headers?: Record<string, string>;
+}): Promise<unknown> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), params.timeoutMs);
+    try {
+        const response = await fetch(params.url, {
+            method: "GET",
+            headers: params.headers,
+            signal: controller.signal,
+        });
+        const rawText = await response.text();
+        if (!response.ok) {
+            const snippet = rawText.trim().slice(0, 240);
+            throw new Error(`${params.providerId} models probe failed (${response.status})${snippet ? `: ${snippet}` : ""}`);
+        }
+        try {
+            return JSON.parse(rawText);
+        } catch {
+            throw new Error(`${params.providerId} models probe returned non-JSON payload`);
+        }
+    } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+            throw new Error(`${params.providerId} models probe timed out`);
+        }
+        throw error instanceof Error ? error : new Error(String(error));
+    } finally {
+        clearTimeout(timeoutId);
+    }
+}
+
+export async function probeRuntimeProvider(params: {
+    providerId: string;
+    kind: "api" | "local";
+    baseUrl: string;
+    apiKey?: string;
+    timeoutMs?: number;
+    modelsListPath?: string;
+}): Promise<RuntimeProviderProbeResult> {
+    const checkedAtMs = Date.now();
+    const baseUrl = normalizeBaseUrl(params.baseUrl);
+    if (!baseUrl) {
+        return {
+            providerId: params.providerId,
+            kind: params.kind,
+            status: "error",
+            message: `${params.providerId} 缺少 baseUrl`,
+            latencyMs: 0,
+            checkedAtMs,
+            modelCount: 0,
+            models: [],
+        };
+    }
+
+    const timeoutMs = params.timeoutMs && params.timeoutMs > 0 ? params.timeoutMs : 120_000;
+    const url = params.kind === "local"
+        ? `${baseUrl}${params.modelsListPath || "/api/v1/models"}`
+        : `${baseUrl}${params.modelsListPath || "/v1/models"}`;
+    const headers = params.apiKey?.trim()
+        ? { authorization: `Bearer ${params.apiKey.trim()}` }
+        : undefined;
+    const startedAt = Date.now();
+
+    try {
+        const payload = await fetchProbePayload({
+            providerId: params.providerId,
+            url,
+            timeoutMs,
+            headers,
+        });
+        const models = extractProbeModelsFromPayload(payload);
+        const latencyMs = Math.max(0, Date.now() - startedAt);
+        if (models.length === 0) {
+            return {
+                providerId: params.providerId,
+                kind: params.kind,
+                status: "error",
+                message: `${params.providerId} 已连通，但没有返回可用模型`,
+                latencyMs,
+                checkedAtMs: Date.now(),
+                modelCount: 0,
+                models: [],
+            };
+        }
+
+        return {
+            providerId: params.providerId,
+            kind: params.kind,
+            status: "ok",
+            message: `${params.providerId} 已连通，发现 ${models.length} 个模型`,
+            latencyMs,
+            checkedAtMs: Date.now(),
+            modelCount: models.length,
+            suggestedTextModel: models[0]?.id,
+            models,
+        };
+    } catch (error) {
+        return {
+            providerId: params.providerId,
+            kind: params.kind,
+            status: "error",
+            message: error instanceof Error ? error.message : String(error),
+            latencyMs: Math.max(0, Date.now() - startedAt),
+            checkedAtMs: Date.now(),
+            modelCount: 0,
+            models: [],
+        };
+    }
 }

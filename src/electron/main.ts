@@ -4,17 +4,34 @@ import { spawn } from "node:child_process";
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import type { BrowserWindow, WebContents } from "electron";
 import { resolveRuntimeEntry } from "../runtime/runtime-entry.js";
+import { buildMissingWorkspaceError } from "../cli/appliance-common.js";
+import { createEnvelope, getWorkspacePath } from "../cli/command-runner.js";
 import {
-  buildDefaultProviderRegistry,
-  readProviderRegistry,
-  type ProviderKind,
-  type ProviderRegistry,
-} from "../config/providers.js";
+  getProviderCatalogEntry,
+  resolveProviderDefaultFallbackModel,
+  resolveProviderModelsListPath,
+  type ProviderProtocol,
+} from "../config/provider-catalog.js";
 import {
   getSettingsPath,
   patchSettings,
   type Settings,
 } from "../config/settings.js";
+import {
+  buildDefaultAgentDefaultsConfig,
+  buildDefaultProvidersConfig,
+  getAgentDefaultsConfigPath,
+  getProvidersConfigPath,
+  readAgentDefaultsConfig,
+  readProvidersConfig,
+  writeProvidersConfig,
+  writeAgentDefaultsConfig,
+  type UserAgentDefaultsConfig,
+  type UserProviderRecord,
+  type UserProvidersConfig,
+} from "../config/user-config.js";
+import { getMsgcodeConfigDir } from "../config/config-root.js";
+import { probeRuntimeProvider, type RuntimeProviderProbeResult } from "../capabilities.js";
 import {
   DEFAULT_WORKSPACE_CONFIG,
   getBranchProvider,
@@ -34,6 +51,8 @@ import {
   getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
+  getProbeSettingsProviderChannel,
+  getPatchSettingsProvidersChannel,
   getPatchWorkspaceSettingsChannel,
   getReadWorkspaceSettingsChannel,
   getSendThreadInputChannel,
@@ -42,6 +61,8 @@ import {
   getThreadSurfaceReadChannel,
   getThreadUpdateChannel,
   type PatchGlobalSettingsRequest,
+  type ProbeSettingsProviderRequest,
+  type PatchSettingsProvidersRequest,
   type PatchWorkspaceSettingsRequest,
   type CreateThreadRequest,
   type CreateWorkspaceRequest,
@@ -52,12 +73,8 @@ import {
   type ShowPathInFinderRequest,
   type SetWorkspaceMemoryEnabledRequest,
 } from "./thread-surface-bridge.js";
-import {
-  createThread as createThreadFromRuntime,
-  sendThreadInput as sendThreadInputFromRuntime,
-  type PersistedThreadInput,
-} from "../runtime/thread-input.js";
-import { createWorkspace as createWorkspaceFromRuntime } from "../runtime/workspace-tree-surface.js";
+import type { PersistedThreadInput } from "../runtime/thread-input.js";
+import { readSettingsGlobalSurface } from "../runtime/settings-global-surface.js";
 
 export interface ElectronRuntimePaths {
   preloadPath: string;
@@ -237,23 +254,13 @@ interface DetachedThreadInputChildLike {
 
 interface RunSendThreadInputDeps {
   persistUserTurn?: (request: SendThreadInputRequest) => Promise<PersistedThreadInput | void>;
-  spawnChild?: (
-    command: string,
-    args: string[],
-    options: {
-      cwd: string;
-      env: NodeJS.ProcessEnv;
-      stdio: "ignore";
-      detached: true;
-    },
-  ) => DetachedThreadInputChildLike;
+  continueThreadInput?: (request: SendThreadInputRequest) => Promise<void>;
+  startDetachedTask?: (task: () => Promise<void>) => DetachedThreadInputChildLike;
   afterSpawn?: (
     child: DetachedThreadInputChildLike,
     request: SendThreadInputRequest,
     persisted: PersistedThreadInput | null,
   ) => void;
-  env?: NodeJS.ProcessEnv;
-  nodePath?: string;
 }
 
 interface ThreadUpdatePushDeps {
@@ -290,10 +297,51 @@ interface RunPatchGlobalSettingsDeps {
   patchGlobalSettings?: (request: PatchGlobalSettingsRequest) => Promise<Settings>;
 }
 
+interface RunPatchSettingsProvidersDeps {
+  readProviders?: () => Promise<UserProvidersConfig>;
+  writeProviders?: (registry: UserProvidersConfig) => Promise<void>;
+  readAgentDefaults?: () => UserAgentDefaultsConfig;
+  writeAgentDefaults?: (config: UserAgentDefaultsConfig) => Promise<void>;
+}
+
+interface RunProbeSettingsProviderDeps {
+  readProviders?: () => Promise<UserProvidersConfig>;
+  writeProviders?: (registry: UserProvidersConfig) => Promise<void>;
+  probeProvider?: (params: {
+    providerId: string;
+    kind: "api" | "local";
+    baseUrl: string;
+    apiKey?: string;
+    timeoutMs?: number;
+    modelsListPath?: string;
+  }) => Promise<RuntimeProviderProbeResult>;
+}
+
 interface WorkspaceSettingsSelectOption {
   value: string;
   label: string;
 }
+
+export interface SettingsProvidersSurfaceFile {
+  path: string;
+  exists: true;
+  source: "providers.json";
+  data: UserProvidersConfig;
+}
+
+export interface SettingsAgentDefaultsSurfaceFile {
+  path: string;
+  exists: true;
+  source: "agent_defaults.json";
+  data: UserAgentDefaultsConfig;
+}
+
+export interface SettingsProvidersPatchResult {
+  providers: SettingsProvidersSurfaceFile;
+  agentDefaults: SettingsAgentDefaultsSurfaceFile;
+}
+
+export interface SettingsProviderProbeResult extends RuntimeProviderProbeResult {}
 
 export interface WorkspaceSettingsSurfaceFile {
   path: string;
@@ -496,7 +544,503 @@ function normalizeOptionalTrimmedString(scope: string, value: unknown): string |
   if (typeof value !== "string") {
     throw new Error(`${scope} must be a string`);
   }
+  const normalized = value.trim();
+  return normalized || undefined;
+}
+
+function normalizeOptionalTextField(scope: string, value: unknown): string | undefined {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+  if (typeof value !== "string") {
+    throw new Error(`${scope} must be a string`);
+  }
   return value.trim();
+}
+
+function resolveRequiredProviderRecord(
+  registry: UserProvidersConfig,
+  providerId: string,
+): NonNullable<UserProvidersConfig["providers"][string]> {
+  const record = registry.providers[providerId];
+  if (!record) {
+    throw new Error(`providers.json 缺少 provider: ${providerId}`);
+  }
+  return record;
+}
+
+function resolvePreferredProviderTextModel(record: UserProviderRecord): string {
+  const configuredFallback = normalizeOptionalTrimmedString(
+    `providers.${record.id}.fallbackTextModel`,
+    record.fallbackTextModel,
+  );
+  if (typeof configuredFallback !== "undefined") {
+    return configuredFallback;
+  }
+
+  const configuredModels = Object.values(record.models ?? {})
+    .filter((entry) => entry.enabled !== false)
+    .sort((left, right) => {
+      const leftDiscovered = left.discovered === true ? 1 : 0;
+      const rightDiscovered = right.discovered === true ? 1 : 0;
+      if (leftDiscovered !== rightDiscovered) {
+        return rightDiscovered - leftDiscovered;
+      }
+      return left.id.localeCompare(right.id, "en");
+    });
+
+  const configuredModel = configuredModels[0]?.id?.trim();
+  if (configuredModel) {
+    return configuredModel;
+  }
+
+  return resolveProviderDefaultFallbackModel({
+    providerId: record.id,
+    kind: record.kind,
+  });
+}
+
+function buildDiscoveredProviderModels(
+  models: RuntimeProviderProbeResult["models"],
+  existingModels: UserProviderRecord["models"],
+): NonNullable<UserProviderRecord["models"]> {
+  const nextModels: NonNullable<UserProviderRecord["models"]> = {};
+
+  for (const [modelId, record] of Object.entries(existingModels ?? {})) {
+    if (record.discovered === false) {
+      nextModels[modelId] = record;
+    }
+  }
+
+  for (const entry of models) {
+    const modelId = entry.id.trim();
+    if (!modelId) {
+      continue;
+    }
+    const previous = existingModels?.[modelId];
+    nextModels[modelId] = {
+      id: modelId,
+      name: entry.label?.trim() || previous?.name?.trim() || modelId,
+      enabled: previous?.enabled ?? true,
+      discovered: true,
+      capabilities: previous?.capabilities,
+      contextWindow: previous?.contextWindow,
+      maxOutputTokens: previous?.maxOutputTokens,
+      override: previous?.override,
+    };
+  }
+
+  return nextModels;
+}
+
+function buildPatchedProviderModels(
+  models: NonNullable<PatchSettingsProvidersRequest["provider"]>["models"],
+  existingModels: UserProviderRecord["models"],
+): NonNullable<UserProviderRecord["models"]> {
+  const nextModels: NonNullable<UserProviderRecord["models"]> = {};
+
+  for (const entry of models ?? []) {
+    const modelId = entry.id.trim();
+    if (!modelId) {
+      continue;
+    }
+    const previous = existingModels?.[modelId];
+    nextModels[modelId] = {
+      id: modelId,
+      name: entry.name?.trim() || previous?.name?.trim() || modelId,
+      enabled: typeof entry.enabled === "boolean" ? entry.enabled : previous?.enabled ?? true,
+      discovered: typeof entry.discovered === "boolean" ? entry.discovered : previous?.discovered ?? false,
+      capabilities: previous?.capabilities,
+      contextWindow: previous?.contextWindow,
+      maxOutputTokens: previous?.maxOutputTokens,
+      override: previous?.override,
+    };
+  }
+
+  return nextModels;
+}
+
+function resolveProviderSeed(
+  providerId: string,
+  providerPatch: NonNullable<PatchSettingsProvidersRequest["provider"]>,
+): UserProviderRecord {
+  const catalogEntry = getProviderCatalogEntry(providerId);
+  const kind = providerPatch.kind ?? catalogEntry?.kind;
+  const protocol = providerPatch.protocol ?? catalogEntry?.protocol;
+  const name = providerPatch.name ?? catalogEntry?.name;
+  if (!kind) {
+    throw new Error(`provider ${providerId} 缺少 kind`);
+  }
+  if (!protocol) {
+    throw new Error(`provider ${providerId} 缺少 protocol`);
+  }
+  if (!name?.trim()) {
+    throw new Error(`provider ${providerId} 缺少 name`);
+  }
+
+  const baseUrl = typeof providerPatch.baseUrl !== "undefined"
+    ? providerPatch.baseUrl
+    : catalogEntry?.baseUrl ?? "";
+
+  return {
+    id: providerId,
+    name: name.trim(),
+    kind,
+    protocol,
+    baseUrl,
+    apiKey: typeof providerPatch.apiKey !== "undefined" ? providerPatch.apiKey : "",
+    enabled: typeof providerPatch.enabled === "boolean" ? providerPatch.enabled : Boolean(catalogEntry?.builtin),
+    fallbackTextModel:
+      typeof providerPatch.fallbackTextModel !== "undefined"
+        ? providerPatch.fallbackTextModel
+        : resolveProviderDefaultFallbackModel({ providerId, kind }),
+    models: buildPatchedProviderModels(providerPatch.models, {}),
+  };
+}
+
+function mergeProviderRecord(
+  record: UserProviderRecord,
+  providerPatch: NonNullable<PatchSettingsProvidersRequest["provider"]>,
+): UserProviderRecord {
+  const nextKind = providerPatch.kind ?? record.kind;
+  return {
+    ...record,
+    id: record.id,
+    name: typeof providerPatch.name !== "undefined" ? providerPatch.name : record.name,
+    kind: nextKind,
+    protocol: providerPatch.protocol ?? record.protocol,
+    baseUrl: typeof providerPatch.baseUrl !== "undefined" ? providerPatch.baseUrl : record.baseUrl,
+    apiKey: typeof providerPatch.apiKey !== "undefined" ? providerPatch.apiKey : record.apiKey,
+    enabled: typeof providerPatch.enabled === "boolean" ? providerPatch.enabled : record.enabled,
+    fallbackTextModel:
+      typeof providerPatch.fallbackTextModel !== "undefined"
+        ? providerPatch.fallbackTextModel
+        : record.fallbackTextModel ?? resolveProviderDefaultFallbackModel({ providerId: record.id, kind: nextKind }),
+    models:
+      typeof providerPatch.models !== "undefined"
+        ? buildPatchedProviderModels(providerPatch.models, record.models)
+        : record.models ?? {},
+  };
+}
+
+function resolveReplacementProviderAfterRemoval(
+  registry: UserProvidersConfig,
+  kind: UserProviderRecord["kind"],
+): UserProviderRecord {
+  const defaultProviderId = kind === "api"
+    ? buildDefaultAgentDefaultsConfig().defaults.api.provider
+    : buildDefaultAgentDefaultsConfig().defaults.local.provider;
+
+  const remainingProviders = Object.values(registry.providers)
+    .filter((provider) => provider.kind === kind)
+    .sort((left, right) => {
+      const leftDefault = left.id === defaultProviderId ? 1 : 0;
+      const rightDefault = right.id === defaultProviderId ? 1 : 0;
+      if (leftDefault !== rightDefault) {
+        return rightDefault - leftDefault;
+      }
+      return left.name.localeCompare(right.name, "zh-CN");
+    });
+
+  const replacement = remainingProviders[0];
+  if (replacement) {
+    return replacement;
+  }
+
+  throw new Error(`至少保留一个${kind === "api" ? "API" : "本地"} provider`);
+}
+
+function normalizeProviderModelsPatch(
+  scope: string,
+  value: unknown,
+): NonNullable<PatchSettingsProvidersRequest["provider"]>["models"] {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`${scope} must be an array`);
+  }
+
+  return value.map((entry, index) => {
+    if (!isPlainObject(entry)) {
+      throw new Error(`${scope}[${index}] must be an object`);
+    }
+    assertAllowedKeys(`${scope}[${index}]`, entry, ["id", "name", "enabled", "discovered"]);
+    const id = normalizeOptionalTrimmedString(`${scope}[${index}].id`, entry.id);
+    if (!id) {
+      throw new Error(`${scope}[${index}].id must be a non-empty string`);
+    }
+    const name = normalizeOptionalTrimmedString(`${scope}[${index}].name`, entry.name);
+    const enabled = normalizeOptionalBoolean(`${scope}[${index}].enabled`, entry.enabled);
+    const discovered = normalizeOptionalBoolean(`${scope}[${index}].discovered`, entry.discovered);
+
+    return {
+      id,
+      ...(typeof name !== "undefined" ? { name } : {}),
+      ...(typeof enabled === "boolean" ? { enabled } : {}),
+      ...(typeof discovered === "boolean" ? { discovered } : {}),
+    };
+  });
+}
+
+export function normalizeSettingsProvidersPatch(
+  request: PatchSettingsProvidersRequest,
+): PatchSettingsProvidersRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Settings providers patch requires an object request");
+  }
+
+  assertAllowedKeys("settings providers patch", request, [
+    "providerId",
+    "removeProvider",
+    "provider",
+    "defaults",
+  ]);
+
+  const providerId = normalizeOptionalTrimmedString(
+    "settings providers patch.providerId",
+    request.providerId,
+  );
+  const patch: PatchSettingsProvidersRequest = {};
+  let hasChanges = false;
+  const removeProvider = normalizeOptionalBoolean(
+    "settings providers patch.removeProvider",
+    request.removeProvider,
+  );
+
+  if (removeProvider) {
+    if (!providerId) {
+      throw new Error("removeProvider requires providerId");
+    }
+    if (typeof request.provider !== "undefined" || typeof request.defaults !== "undefined") {
+      throw new Error("removeProvider cannot be combined with provider/defaults patch");
+    }
+    patch.providerId = providerId;
+    patch.removeProvider = true;
+    hasChanges = true;
+  }
+
+  if (typeof request.provider !== "undefined") {
+    if (!isPlainObject(request.provider)) {
+      throw new Error("provider patch must be an object");
+    }
+    assertAllowedKeys("provider", request.provider, [
+      "id",
+      "name",
+      "kind",
+      "protocol",
+      "baseUrl",
+      "apiKey",
+      "enabled",
+      "fallbackTextModel",
+      "models",
+    ]);
+
+    const providerPatch: NonNullable<PatchSettingsProvidersRequest["provider"]> = {};
+    const nextProviderId = normalizeOptionalTrimmedString("provider.id", request.provider.id);
+    const effectiveProviderId = providerId ?? nextProviderId;
+    if (!effectiveProviderId) {
+      throw new Error("Provider patch requires providerId or provider.id");
+    }
+    if (nextProviderId) {
+      providerPatch.id = nextProviderId;
+    }
+
+    const name = normalizeOptionalTrimmedString("provider.name", request.provider.name);
+    if (typeof name !== "undefined") {
+      providerPatch.name = name;
+      hasChanges = true;
+    }
+
+    const kind = normalizeOptionalEnum("provider.kind", request.provider.kind, ["api", "local"]);
+    if (typeof kind !== "undefined") {
+      providerPatch.kind = kind;
+      hasChanges = true;
+    }
+
+    const protocol = normalizeOptionalEnum(
+      "provider.protocol",
+      request.provider.protocol,
+      ["openai-compatible", "anthropic-compatible"],
+    ) as ProviderProtocol | undefined;
+    if (typeof protocol !== "undefined") {
+      providerPatch.protocol = protocol;
+      hasChanges = true;
+    }
+
+    const baseUrl = normalizeOptionalTextField("provider.baseUrl", request.provider.baseUrl);
+    if (typeof baseUrl !== "undefined") {
+      providerPatch.baseUrl = baseUrl;
+      hasChanges = true;
+    }
+
+    const apiKey = normalizeOptionalTextField("provider.apiKey", request.provider.apiKey);
+    if (typeof apiKey !== "undefined") {
+      providerPatch.apiKey = apiKey;
+      hasChanges = true;
+    }
+
+    const enabled = normalizeOptionalBoolean("provider.enabled", request.provider.enabled);
+    if (typeof enabled === "boolean") {
+      providerPatch.enabled = enabled;
+      hasChanges = true;
+    }
+
+    const fallbackTextModel = normalizeOptionalTextField(
+      "provider.fallbackTextModel",
+      request.provider.fallbackTextModel,
+    );
+    if (typeof fallbackTextModel !== "undefined") {
+      providerPatch.fallbackTextModel = fallbackTextModel;
+      hasChanges = true;
+    }
+
+    const models = normalizeProviderModelsPatch("provider.models", request.provider.models);
+    if (typeof models !== "undefined") {
+      providerPatch.models = models;
+      hasChanges = true;
+    }
+
+    if (Object.keys(providerPatch).length > 0) {
+      patch.providerId = effectiveProviderId;
+      patch.provider = providerPatch;
+    }
+  }
+
+  if (typeof request.defaults !== "undefined") {
+    if (!isPlainObject(request.defaults)) {
+      throw new Error("defaults patch must be an object");
+    }
+    assertAllowedKeys("defaults", request.defaults, ["api", "local"]);
+
+    const defaultsPatch: NonNullable<PatchSettingsProvidersRequest["defaults"]> = {};
+
+    if (typeof request.defaults.api !== "undefined") {
+      if (!isPlainObject(request.defaults.api)) {
+        throw new Error("defaults.api patch must be an object");
+      }
+      assertAllowedKeys("defaults.api", request.defaults.api, ["provider"]);
+      const nextProvider = normalizeOptionalTrimmedString(
+        "defaults.api.provider",
+        request.defaults.api.provider,
+      );
+      if (!nextProvider) {
+        throw new Error("defaults.api patch requires provider");
+      }
+      defaultsPatch.api = {};
+      defaultsPatch.api.provider = nextProvider;
+      hasChanges = true;
+    }
+
+    if (typeof request.defaults.local !== "undefined") {
+      if (!isPlainObject(request.defaults.local)) {
+        throw new Error("defaults.local patch must be an object");
+      }
+      assertAllowedKeys("defaults.local", request.defaults.local, ["provider"]);
+      const nextProvider = normalizeOptionalTrimmedString(
+        "defaults.local.provider",
+        request.defaults.local.provider,
+      );
+      if (!nextProvider) {
+        throw new Error("defaults.local patch requires provider");
+      }
+      defaultsPatch.local = {};
+      defaultsPatch.local.provider = nextProvider;
+      hasChanges = true;
+    }
+
+    if (Object.keys(defaultsPatch).length > 0) {
+      patch.defaults = defaultsPatch;
+    }
+  }
+
+  if (!hasChanges) {
+    throw new Error("Settings providers patch requires at least one supported field");
+  }
+
+  return patch;
+}
+
+export function normalizeProbeSettingsProviderRequest(
+  request: ProbeSettingsProviderRequest,
+): ProbeSettingsProviderRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Settings provider probe requires an object request");
+  }
+
+  assertAllowedKeys("settings provider probe", request, [
+    "providerId",
+    "provider",
+  ]);
+
+  const providerId = normalizeOptionalTrimmedString(
+    "settings provider probe.providerId",
+    request.providerId,
+  );
+  if (!providerId) {
+    throw new Error("Provider probe requires a non-empty providerId");
+  }
+
+  const probeRequest: ProbeSettingsProviderRequest = {
+    providerId,
+  };
+
+  if (typeof request.provider !== "undefined") {
+    if (!isPlainObject(request.provider)) {
+      throw new Error("provider probe override must be an object");
+    }
+    assertAllowedKeys("provider probe override", request.provider, [
+      "id",
+      "name",
+      "kind",
+      "protocol",
+      "baseUrl",
+      "apiKey",
+      "enabled",
+      "fallbackTextModel",
+      "models",
+    ]);
+
+    const providerPatch: NonNullable<ProbeSettingsProviderRequest["provider"]> = {};
+    const nextProviderId = normalizeOptionalTrimmedString("provider probe.id", request.provider.id);
+    if (nextProviderId) {
+      providerPatch.id = nextProviderId;
+    }
+    const name = normalizeOptionalTrimmedString("provider probe.name", request.provider.name);
+    if (typeof name !== "undefined") {
+      providerPatch.name = name;
+    }
+    const kind = normalizeOptionalEnum("provider probe.kind", request.provider.kind, ["api", "local"]);
+    if (typeof kind !== "undefined") {
+      providerPatch.kind = kind;
+    }
+    const protocol = normalizeOptionalEnum(
+      "provider probe.protocol",
+      request.provider.protocol,
+      ["openai-compatible", "anthropic-compatible"],
+    ) as ProviderProtocol | undefined;
+    if (typeof protocol !== "undefined") {
+      providerPatch.protocol = protocol;
+    }
+    const baseUrl = normalizeOptionalTextField("provider probe.baseUrl", request.provider.baseUrl);
+    if (typeof baseUrl !== "undefined") {
+      providerPatch.baseUrl = baseUrl;
+    }
+    const apiKey = normalizeOptionalTextField("provider probe.apiKey", request.provider.apiKey);
+    if (typeof apiKey !== "undefined") {
+      providerPatch.apiKey = apiKey;
+    }
+    const enabled = normalizeOptionalBoolean("provider probe.enabled", request.provider.enabled);
+    if (typeof enabled === "boolean") {
+      providerPatch.enabled = enabled;
+    }
+
+    if (Object.keys(providerPatch).length > 0) {
+      probeRequest.provider = providerPatch;
+    }
+  }
+
+  return probeRequest;
 }
 
 function normalizeWorkspaceConfigString(value: unknown): string {
@@ -529,19 +1073,19 @@ function resolveWorkspaceSettingsPath(rawWorkspacePath?: string): string {
 }
 
 function resolveProviderLabel(
-  registry: ProviderRegistry,
+  registry: UserProvidersConfig,
   providerId: string | undefined,
 ): string | undefined {
   const normalized = normalizeWorkspaceConfigString(providerId);
   if (!normalized) {
     return undefined;
   }
-  return registry.providers[normalized]?.label ?? normalized;
+  return registry.providers[normalized]?.name ?? normalized;
 }
 
 function buildProviderFallbackOption(
-  registry: ProviderRegistry,
-  kind: ProviderKind,
+  registry: UserProvidersConfig,
+  kind: UserProviderRecord["kind"],
   providerId: string | undefined,
 ): WorkspaceSettingsSelectOption {
   const label = resolveProviderLabel(registry, providerId);
@@ -558,8 +1102,8 @@ function buildProviderFallbackOption(
 }
 
 function buildProviderOptions(params: {
-  registry: ProviderRegistry;
-  kind: ProviderKind;
+  registry: UserProvidersConfig;
+  kind: UserProviderRecord["kind"];
   selectedValue: string;
   fallbackProviderId?: string;
 }): WorkspaceSettingsSelectOption[] {
@@ -567,10 +1111,10 @@ function buildProviderOptions(params: {
     buildProviderFallbackOption(params.registry, params.kind, params.fallbackProviderId),
     ...Object.values(params.registry.providers)
       .filter((provider) => provider.kind === params.kind)
-      .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"))
+      .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
       .map((provider) => ({
         value: provider.id,
-        label: provider.label,
+        label: provider.name,
       })),
   ];
 
@@ -766,10 +1310,187 @@ function bindThreadUpdateNotifications(
   child.once?.("error", fallbackNotify);
 }
 
+export function startDetachedThreadInputTask(
+  task: () => Promise<void>,
+): DetachedThreadInputChildLike {
+  const listeners = {
+    close: [] as Array<(...args: unknown[]) => void>,
+    error: [] as Array<(...args: unknown[]) => void>,
+  };
+  let settledEvent: "close" | "error" | null = null;
+  let settledArgs: unknown[] = [];
+
+  const emit = (event: "close" | "error", ...args: unknown[]): void => {
+    settledEvent = event;
+    settledArgs = args;
+    for (const listener of listeners[event]) {
+      listener(...args);
+    }
+  };
+
+  queueMicrotask(() => {
+    void task()
+      .then(() => {
+        emit("close", 0);
+      })
+      .catch((error) => {
+        emit("error", error);
+      });
+  });
+
+  return {
+    unref() {},
+    once(event, listener) {
+      if (settledEvent === event) {
+        queueMicrotask(() => {
+          listener(...settledArgs);
+        });
+        return this;
+      }
+      listeners[event].push(listener);
+      return this;
+    },
+  };
+}
+
 export async function runThreadSurfaceCommand(
   request: ThreadSurfaceRunCommandRequest,
   options?: { env?: NodeJS.ProcessEnv; nodePath?: string },
 ): Promise<unknown> {
+  if (request.command === "settings") {
+    return await readSettingsGlobalSurface();
+  }
+
+  if (request.command === "workspace-tree") {
+    const { readWorkspaceTreeSurface } = await import("../runtime/workspace-tree-surface.js");
+    return await readWorkspaceTreeSurface();
+  }
+
+  if (request.command === "shared") {
+    const startTime = Date.now();
+    const workspacePath = getWorkspacePath(request.workspace);
+    const errors: Diagnostic[] = [];
+    if (!existsSync(workspacePath)) {
+      errors.push(buildMissingWorkspaceError(workspacePath, request.workspace));
+    }
+
+    const { data, warnings } = errors.length === 0
+      ? await (await import("../runtime/workspace-shared-surface.js")).readWorkspaceSharedSurface(workspacePath)
+      : {
+          data: {
+            workspacePath,
+            profile: {
+              workspacePath,
+              profile: { sourcePath: path.join(workspacePath, ".msgcode", "config.json"), name: "" },
+              memory: { enabled: false, topK: 0, maxChars: 0 },
+              soul: { path: path.join(workspacePath, ".msgcode", "SOUL.md"), exists: false, content: "" },
+              organization: { path: path.join(workspacePath, ".msgcode", "ORG.md"), exists: false, name: "", city: "", cityField: "city" as const },
+            },
+            capabilities: {
+              workspacePath,
+              runtime: { kind: "agent" as const, lane: "api" as const, agentProvider: "none" as const, tmuxClient: "none" as const },
+              capabilities: [],
+            },
+            hall: {
+              workspacePath,
+              org: {
+                path: path.join(workspacePath, ".msgcode", "ORG.md"),
+                exists: false,
+                name: "",
+                taxRegion: "",
+                uscc: "",
+              },
+              runtime: {
+                appVersion: "",
+                configPath: "",
+                logPath: "",
+                summary: { status: "error", warnings: 0, errors: 1 },
+                categories: [],
+              },
+              packs: { builtin: [], user: [] },
+              sites: [],
+            },
+            neighbor: {
+              workspacePath,
+              configPath: path.join(workspacePath, ".msgcode", "neighbor.config.json"),
+              neighborsPath: path.join(workspacePath, ".msgcode", "neighbors.json"),
+              mailboxPath: path.join(workspacePath, ".msgcode", "neighbor-mailbox.jsonl"),
+              enabled: false,
+              self: { nodeId: "", publicIdentity: "" },
+              summary: { unreadCount: 0, lastMessageAt: "", lastProbeAt: "", reachableCount: 0 },
+              neighbors: [],
+              mailbox: { updatedAt: "", entries: [] },
+            },
+          },
+          warnings: [] as Diagnostic[],
+        };
+
+    const status = errors.length > 0 ? "error" : warnings.length > 0 ? "warning" : "pass";
+    return createEnvelope(
+      `msgcode appliance shared --workspace ${request.workspace}`,
+      startTime,
+      status,
+      data,
+      warnings,
+      errors,
+    );
+  }
+
+  if (request.command === "thread") {
+    const startTime = Date.now();
+    const workspacePath = getWorkspacePath(request.workspace);
+    const errors: Diagnostic[] = [];
+    if (!existsSync(workspacePath)) {
+      errors.push(buildMissingWorkspaceError(workspacePath, request.workspace));
+    }
+
+    const requestedThreadId = request.threadId.trim();
+    const { data, warnings, found, readable } = errors.length === 0
+      ? await (await import("../runtime/workspace-thread-surface.js")).readWorkspaceThreadDetailSurface(
+          workspacePath,
+          requestedThreadId,
+        )
+      : {
+          data: {
+            workspacePath,
+            threadId: requestedThreadId,
+            thread: null,
+            people: { count: 0 },
+            workStatus: { updatedAt: "", currentThreadEntries: [], recentEntries: [] },
+            schedules: [],
+          },
+          warnings: [] as Diagnostic[],
+          found: false,
+          readable: false,
+        };
+
+    if (errors.length === 0 && !found) {
+      errors.push({
+        code: "APPLIANCE_THREAD_MISSING",
+        message: "线程不存在",
+        hint: "检查 threadId 是否仍在活跃线程列表中，或是否已归档",
+        details: { workspacePath, threadId: requestedThreadId },
+      });
+    } else if (errors.length === 0 && !readable) {
+      errors.push({
+        code: "APPLIANCE_THREAD_UNREADABLE",
+        message: "线程文件不可读",
+        hint: "修正 thread markdown，再重新读取",
+        details: { workspacePath, threadId: requestedThreadId },
+      });
+    }
+
+    const status = errors.length > 0 ? "error" : warnings.length > 0 ? "warning" : "pass";
+    return createEnvelope(
+      `msgcode appliance thread --workspace ${request.workspace} --thread-id ${request.threadId}`,
+      startTime,
+      status,
+      data,
+      warnings,
+      errors,
+    );
+  }
+
   const command = buildThreadSurfaceCliCommand(request, options);
 
   return await new Promise((resolve, reject) => {
@@ -806,21 +1527,15 @@ export async function runSendThreadInput(
   request: SendThreadInputRequest,
   deps: RunSendThreadInputDeps = {},
 ): Promise<void> {
-  const persistUserTurn = deps.persistUserTurn ?? sendThreadInputFromRuntime;
-  const spawnChild =
-    deps.spawnChild ??
-    ((command, args, options) => spawn(command, args, options));
+  const persistUserTurn = deps.persistUserTurn
+    ?? (await import("../runtime/thread-input.js")).sendThreadInput;
+  const continueThreadInput = deps.continueThreadInput
+    ?? (await import("../runtime/thread-input.js")).runThreadInputProcess;
+  const startDetachedTask = deps.startDetachedTask ?? startDetachedThreadInputTask;
 
   const persisted = (await persistUserTurn(request)) ?? null;
-  const command = buildSendThreadInputCliCommand(request, {
-    env: deps.env,
-    nodePath: deps.nodePath,
-  });
-  const child = spawnChild(command.command, command.args, {
-    cwd: command.cwd,
-    env: deps.env ?? process.env,
-    stdio: "ignore",
-    detached: true,
+  const child = startDetachedTask(async () => {
+    await continueThreadInput(request);
   });
   deps.afterSpawn?.(child, request, persisted);
   child.unref();
@@ -829,13 +1544,22 @@ export async function runSendThreadInput(
 export async function runCreateWorkspace(
   request: CreateWorkspaceRequest = {},
 ): Promise<unknown> {
-  return await createWorkspaceFromRuntime(request);
+  const { createWorkspace } = await import("../runtime/workspace-tree-surface.js");
+  return await createWorkspace(request);
 }
 
 export async function runCreateThread(
   request: CreateThreadRequest,
 ): Promise<unknown> {
-  return await createThreadFromRuntime(request);
+  const { createThread } = await import("../runtime/thread-input.js");
+  return await createThread(request);
+}
+
+export async function ensureElectronGlobalConfigReady(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const { ensureGlobalFirstRun } = await import("../runtime/first-run-init.js");
+  await ensureGlobalFirstRun({
+    configDir: getMsgcodeConfigDir(env),
+  });
 }
 
 export async function runShowPathInFinder(
@@ -895,6 +1619,186 @@ export async function runPatchGlobalSettings(
   };
 }
 
+export async function runPatchSettingsProviders(
+  request: PatchSettingsProvidersRequest,
+  deps: RunPatchSettingsProvidersDeps = {},
+): Promise<SettingsProvidersPatchResult> {
+  const nextPatch = normalizeSettingsProvidersPatch(request);
+  const readProviders = deps.readProviders ?? (async () => readProvidersConfig());
+  const writeProviders = deps.writeProviders ?? writeProvidersConfig;
+  const readAgentDefaults = deps.readAgentDefaults ?? readAgentDefaultsConfig;
+  const writeAgentDefaults = deps.writeAgentDefaults ?? writeAgentDefaultsConfig;
+
+  let providers = await readProviders();
+  let agentDefaults = readAgentDefaults();
+  let providersChanged = false;
+  let agentDefaultsChanged = false;
+
+  if (nextPatch.providerId && nextPatch.removeProvider) {
+    const removedRecord = resolveRequiredProviderRecord(providers, nextPatch.providerId);
+    const nextProviders: UserProvidersConfig = {
+      ...providers,
+      providers: { ...providers.providers },
+    };
+    delete nextProviders.providers[nextPatch.providerId];
+    const replacement = resolveReplacementProviderAfterRemoval(nextProviders, removedRecord.kind);
+
+    if (removedRecord.kind === "api" && agentDefaults.defaults.api.provider === removedRecord.id) {
+      agentDefaults = {
+        ...agentDefaults,
+        defaults: {
+          ...agentDefaults.defaults,
+          api: {
+            ...agentDefaults.defaults.api,
+            provider: replacement.id,
+          },
+        },
+      };
+      agentDefaultsChanged = true;
+    }
+
+    if (removedRecord.kind === "local" && agentDefaults.defaults.local.provider === removedRecord.id) {
+      agentDefaults = {
+        ...agentDefaults,
+        defaults: {
+          ...agentDefaults.defaults,
+          local: {
+            ...agentDefaults.defaults.local,
+            provider: replacement.id,
+          },
+        },
+      };
+      agentDefaultsChanged = true;
+    }
+
+    providers = nextProviders;
+    providersChanged = true;
+    await writeProviders(providers);
+  }
+
+  if (nextPatch.providerId && nextPatch.provider) {
+    const existingRecord = providers.providers[nextPatch.providerId];
+    const nextRecord = existingRecord
+      ? mergeProviderRecord(existingRecord, nextPatch.provider)
+      : resolveProviderSeed(nextPatch.providerId, nextPatch.provider);
+
+    providers = {
+      ...providers,
+      providers: {
+        ...providers.providers,
+        [nextPatch.providerId]: nextRecord,
+      },
+    };
+    providersChanged = true;
+    await writeProviders(providers);
+  }
+
+  if (nextPatch.defaults?.api?.provider) {
+    const record = resolveRequiredProviderRecord(providers, nextPatch.defaults.api.provider);
+    if (record.kind !== "api") {
+      throw new Error(`provider ${record.id} 不是 api provider`);
+    }
+    agentDefaults = {
+      ...agentDefaults,
+      activeLane: "api",
+      defaults: {
+        ...agentDefaults.defaults,
+        api: {
+          ...agentDefaults.defaults.api,
+          provider: record.id,
+        },
+      },
+    };
+    agentDefaultsChanged = true;
+  }
+
+  if (nextPatch.defaults?.local?.provider) {
+    const record = resolveRequiredProviderRecord(providers, nextPatch.defaults.local.provider);
+    if (record.kind !== "local") {
+      throw new Error(`provider ${record.id} 不是 local provider`);
+    }
+    agentDefaults = {
+      ...agentDefaults,
+      activeLane: "local",
+      defaults: {
+        ...agentDefaults.defaults,
+        local: {
+          ...agentDefaults.defaults.local,
+          provider: record.id,
+        },
+      },
+    };
+    agentDefaultsChanged = true;
+  }
+
+  if (nextPatch.defaults || agentDefaultsChanged) {
+    await writeAgentDefaults(agentDefaults);
+  }
+
+  return {
+    providers: {
+      path: getProvidersConfigPath(),
+      exists: true,
+      source: "providers.json",
+      data: providersChanged ? await readProviders() : providers,
+    },
+    agentDefaults: {
+      path: getAgentDefaultsConfigPath(),
+      exists: true,
+      source: "agent_defaults.json",
+      data: nextPatch.defaults || agentDefaultsChanged ? readAgentDefaults() : agentDefaults,
+    },
+  };
+}
+
+export async function runProbeSettingsProvider(
+  request: ProbeSettingsProviderRequest,
+  deps: RunProbeSettingsProviderDeps = {},
+): Promise<SettingsProviderProbeResult> {
+  const nextRequest = normalizeProbeSettingsProviderRequest(request);
+  const readProviders = deps.readProviders ?? (async () => readProvidersConfig());
+  const writeProviders = deps.writeProviders ?? writeProvidersConfig;
+  const probeProvider = deps.probeProvider ?? probeRuntimeProvider;
+  const providers = await readProviders();
+  const record = resolveRequiredProviderRecord(providers, nextRequest.providerId);
+  const mergedRecord = nextRequest.provider
+    ? mergeProviderRecord(record, nextRequest.provider)
+    : record;
+
+  const result = await probeProvider({
+    providerId: mergedRecord.id,
+    kind: mergedRecord.kind,
+    baseUrl: String(mergedRecord.baseUrl ?? "").trim(),
+    apiKey: String(mergedRecord.apiKey ?? "").trim() || undefined,
+    modelsListPath: resolveProviderModelsListPath({
+      providerId: mergedRecord.id,
+      kind: mergedRecord.kind,
+      protocol: mergedRecord.protocol,
+      baseUrl: mergedRecord.baseUrl,
+    }),
+  });
+
+  if (result.status === "ok") {
+    const nextProviders: UserProvidersConfig = {
+      ...providers,
+      providers: {
+        ...providers.providers,
+        [mergedRecord.id]: {
+          ...mergedRecord,
+          fallbackTextModel:
+            normalizeOptionalTrimmedString("provider.fallbackTextModel", mergedRecord.fallbackTextModel)
+              ?? result.suggestedTextModel
+              ?? resolvePreferredProviderTextModel(mergedRecord),
+          models: buildDiscoveredProviderModels(result.models, record.models),
+        },
+      },
+    };
+    await writeProviders(nextProviders);
+  }
+
+  return result;
+}
+
 export async function runReadWorkspaceSettings(
   request: ReadWorkspaceSettingsRequest = {},
 ): Promise<WorkspaceSettingsEnvelope> {
@@ -923,13 +1827,13 @@ export async function runReadWorkspaceSettings(
     }
   }
 
-  let providerRegistry = buildDefaultProviderRegistry();
+  let providers = buildDefaultProvidersConfig();
   try {
-    providerRegistry = await readProviderRegistry();
+    providers = readProvidersConfig();
   } catch (error) {
     warnings.push({
-      code: "WORKSPACE_SETTINGS_PROVIDER_REGISTRY_READ_FAILED",
-      message: "providers.json 读取失败，已回落默认 provider 列表",
+      code: "WORKSPACE_SETTINGS_PROVIDERS_READ_FAILED",
+      message: "providers.json 读取失败，已回落默认 provider 配置",
       hint: "检查 providers.json 是否是合法 JSON",
       details: {
         error: error instanceof Error ? error.message : String(error),
@@ -956,13 +1860,13 @@ export async function runReadWorkspaceSettings(
             local: localProvider,
             api: apiProvider,
             localOptions: buildProviderOptions({
-              registry: providerRegistry,
+              registry: providers,
               kind: "local",
               selectedValue: localProvider,
               fallbackProviderId: fallbackLocalProvider,
             }),
             apiOptions: buildProviderOptions({
-              registry: providerRegistry,
+              registry: providers,
               kind: "api",
               selectedValue: apiProvider,
               fallbackProviderId: fallbackApiProvider,
@@ -1120,6 +2024,7 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   };
 
   await app.whenReady();
+  await ensureElectronGlobalConfigReady();
   ipcMain.handle(getThreadSurfaceReadChannel(), async (_event, request: ThreadSurfaceRunCommandRequest) => {
     return await runThreadSurfaceCommand(request);
   });
@@ -1153,6 +2058,12 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   });
   ipcMain.handle(getPatchGlobalSettingsChannel(), async (_event, request: PatchGlobalSettingsRequest) => {
     return await runPatchGlobalSettings(request);
+  });
+  ipcMain.handle(getPatchSettingsProvidersChannel(), async (_event, request: PatchSettingsProvidersRequest) => {
+    return await runPatchSettingsProviders(request);
+  });
+  ipcMain.handle(getProbeSettingsProviderChannel(), async (_event, request: ProbeSettingsProviderRequest) => {
+    return await runProbeSettingsProvider(request);
   });
   ipcMain.handle(getReadWorkspaceSettingsChannel(), async (_event, request: ReadWorkspaceSettingsRequest) => {
     return await runReadWorkspaceSettings(request);

@@ -752,6 +752,7 @@ function buildOpenAiConversationMessages(params: {
 
 async function requestOpenAiToolRound(params: {
     baseUrl: string;
+    chatCompletionsPath?: string;
     model: string;
     messages: OpenAiConversationMessage[];
     tools: readonly unknown[];
@@ -761,6 +762,7 @@ async function requestOpenAiToolRound(params: {
 }): Promise<OpenAiToolRoundResponse> {
     const round = await callChatCompletionsRaw({
         baseUrl: params.baseUrl,
+        chatCompletionsPath: params.chatCompletionsPath,
         model: params.model,
         messages: params.messages,
         tools: params.tools,
@@ -991,22 +993,28 @@ async function fetchFirstModelId(params: {
         return null;
     }
 
+    const nativeModels = extractNativeModels(json);
+    for (const item of nativeModels) {
+        const id = typeof item.key === "string" ? item.key.trim() : "";
+        if (item.type === "llm" && id) return id;
+    }
+
     const data = isModelsList(json) ? json.data : [];
     for (const item of data) {
         const id = typeof item.id === "string" ? item.id.trim() : "";
         if (id) return id;
     }
 
-    throw new Error("本地模型后端未返回可用模型，请先加载至少一个模型，或显式设置对应 backend 的模型变量。");
+    throw new Error("本地模型后端未返回可用模型，请先加载至少一个模型。");
 }
 
 async function resolveLocalToolLoopModelId(params: ResolveModelParams): Promise<string> {
-    const configured = (params.configuredModel || "").trim();
-    if (configured && configured !== "auto") {
+    const configured = normalizeModelOverride(params.configuredModel);
+    if (configured) {
         return configured;
     }
 
-    if ((params.nativeApiEnabled ?? true) && !configured) {
+    if (params.nativeApiEnabled ?? true) {
         const preferredAvailable = await isModelPresentInNativeCatalog({
             baseUrl: params.baseUrl,
             key: LMSTUDIO_DEFAULT_CHAT_MODEL,
@@ -1427,6 +1435,7 @@ async function runTool(
 
 async function callChatCompletionsRaw(params: {
     baseUrl: string;
+    chatCompletionsPath?: string;
     model: string;
     messages: Array<{ role: string; content?: string; tool_call_id?: string; tool_calls?: ToolCall[] }>;
     tools: readonly unknown[];
@@ -1436,7 +1445,7 @@ async function callChatCompletionsRaw(params: {
     timeoutMs: number;
     apiKey?: string;
 }): Promise<ChatResponse> {
-    const url = `${params.baseUrl}/v1/chat/completions`;
+    const url = `${params.baseUrl}${params.chatCompletionsPath || "/v1/chat/completions"}`;
     const stop = params.toolChoice === "none" ? undefined : ["[END_TOOL_REQUEST]"];
 
     const body = buildChatCompletionRequest({
@@ -1859,6 +1868,7 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
     // 第一次请求
     const firstRound = await requestOpenAiToolRound({
         baseUrl,
+        chatCompletionsPath: backendRuntime.chatCompletionsPath,
         model: usedModel,
         messages,
         tools: activeToolSchemas,
@@ -1942,6 +1952,7 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
 
                 const nextRound = await requestOpenAiToolRound({
                     baseUrl,
+                    chatCompletionsPath: backendRuntime.chatCompletionsPath,
                     model: usedModel,
                     messages: conversationMessages,
                     tools: activeToolSchemas,

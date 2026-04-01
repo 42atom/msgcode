@@ -84,6 +84,7 @@ type LmStudioNativeMcpParams = {
 
 type LmStudioOpenAIChatParams = {
     baseUrl: string;
+    chatCompletionsPath?: string;
     model: string;
     prompt: string;
     system?: string;
@@ -261,13 +262,13 @@ async function fetchTextWithTimeout(params: {
 // ============================================
 
 async function resolveLmStudioModelId(params: ResolveModelParams): Promise<string> {
-    const configured = (params.configuredModel || "").trim();
+    const configured = normalizeModelOverride(params.configuredModel);
 
-    if (configured && configured !== "auto") {
+    if (configured) {
         return configured;
     }
 
-    if ((params.nativeApiEnabled ?? true) && !configured) {
+    if (params.nativeApiEnabled ?? true) {
         const preferredAvailable = await isModelPresentInNativeCatalog({
             baseUrl: params.baseUrl,
             key: LMSTUDIO_DEFAULT_CHAT_MODEL,
@@ -360,6 +361,12 @@ async function fetchFirstModelId(params: {
         return null;
     }
 
+    const nativeModels = extractNativeModels(json);
+    for (const item of nativeModels) {
+        const id = typeof item.key === "string" ? item.key.trim() : "";
+        if (item.type === "llm" && id) return id;
+    }
+
     const data = isModelsList(json) ? json.data : [];
     for (const item of data) {
         const id = typeof item.id === "string" ? item.id.trim() : "";
@@ -367,7 +374,7 @@ async function fetchFirstModelId(params: {
     }
 
     throw new Error(
-        "LM Studio 未返回可用模型：请在 LM Studio 中加载至少一个模型，或在 ~/.config/msgcode/.env 中设置 LMSTUDIO_MODEL=auto"
+        "LM Studio 未返回可用模型：请先在 LM Studio 中加载至少一个模型。"
     );
 }
 
@@ -598,7 +605,7 @@ async function runLmStudioChatNative(params: LmStudioNativeChatParams): Promise<
 }
 
 async function runLmStudioChatOpenAICompat(params: LmStudioOpenAIChatParams): Promise<string> {
-    const url = `${params.baseUrl}/v1/chat/completions`;
+    const url = `${params.baseUrl}${params.chatCompletionsPath || "/v1/chat/completions"}`;
 
     const messages: Array<{ role: "system" | "user"; content: string }> = [];
     if (params.system && params.system.trim()) {
@@ -803,6 +810,7 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
     async function runCompatOnce(maxOutputTokens: number): Promise<string> {
         const text = await runLmStudioChatOpenAICompat({
             baseUrl,
+            chatCompletionsPath: backendRuntime.chatCompletionsPath,
             model: resolvedModel,
             prompt: promptWithContext,
             system: compatSystemPrompt && compatSystemPrompt.trim() ? compatSystemPrompt.trim() : undefined,
