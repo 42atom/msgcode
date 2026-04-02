@@ -15,6 +15,7 @@
     "build:artifact": "NODE_OPTIONS=\"--import tsx\" node scripts/build-artifact.ts",
     "build:app": "NODE_OPTIONS=\"--import tsx\" node scripts/build-app-bundle.ts",
     "build:dmg": "NODE_OPTIONS=\"--import tsx\" node scripts/build-dmg.ts",
+    "build:release": "NODE_OPTIONS=\"--import tsx\" node scripts/build-release.ts",
     "test": "npm run test:bun",
     "test:bun": "LOG_FILE=false LOG_LEVEL=warn PATH=\"$HOME/.bun/bin:$PATH\" bun test",
     "cli:node": "node --import tsx src/cli.ts",
