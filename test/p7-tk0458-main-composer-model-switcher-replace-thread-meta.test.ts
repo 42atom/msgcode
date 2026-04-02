@@ -19,9 +19,12 @@ describe("tk0458: main composer model switcher replace thread meta", () => {
 
     expect(source).toContain("请指定聊天模型");
     expect(source).toContain("切换模型");
+    expect(source).toContain("搜索模型");
+    expect(source).toContain("providerLabel");
     expect(source).toContain("patchWorkspaceCapability");
     expect(source).not.toContain('{mainWindow.selectedWorkspace || "未选工作区"}');
     expect(source).not.toContain('{mainWindow.selectedThreadId || "未选线程"}');
+    expect(source).not.toContain("当前 provider 还没有可切换模型。");
   });
 
   it("exposes the workspace capability patch bridge for main composer model switching", async () => {

@@ -11,12 +11,12 @@
   import neighborLineIcon from "$lib/assets/icons/neighbor-line.svg";
   import newThreadIcon from "$lib/assets/icons/new-thread.svg";
   import newWorkspaceIcon from "$lib/assets/icons/new-workspace.svg";
+  import searchLineIcon from "$lib/assets/icons/search-line.svg";
   import settingsLineIcon from "$lib/assets/icons/settings-line.svg";
   import workspaceLineIcon from "$lib/assets/icons/workspace-line.svg";
   import type {
     SettingsEnvelope,
     ThreadSurfaceSection,
-    WorkspaceSettingsEnvelope,
     WorkspaceTreeItem,
   } from "$lib/types.js";
   import {
@@ -58,15 +58,21 @@
   let isRightPanelCollapsed = $state(false);
   let composerModelOpen = $state(false);
   let composerModelItems = $state<Array<{
+    key: string;
     value: string;
     label: string;
     note?: string;
+    providerId: string;
+    providerLabel: string;
   }>>([]);
   let composerModelState = $state<"idle" | "loading" | "loaded" | "error">("idle");
   let composerModelError = $state("");
+  let composerModelQuery = $state("");
   let isSavingComposerModel = $state(false);
 
   const CLEAR_COMPOSER_MODEL_VALUE = "__clear__";
+  const CLEAR_COMPOSER_MODEL_LABEL = "清除指定模型";
+  const CLEAR_COMPOSER_MODEL_NOTE = "回到未指定状态";
 
   ////// lifecycle
   onMount(async () => {
@@ -326,59 +332,115 @@
     return currentBrainModel() || "请指定聊天模型";
   }
 
-  function resolveComposerLane(): "api" | "local" | null {
-    const lane = mainWindow.shared?.data?.capabilities?.runtime?.lane;
-    return lane === "api" || lane === "local" ? lane : null;
+  function normalizeComposerModelQuery(value: string): string {
+    return value.trim().toLowerCase();
   }
 
-  function resolveProviderModelItems(
-    settingsEnvelope: SettingsEnvelope,
-    workspaceEnvelope: WorkspaceSettingsEnvelope,
-  ): Array<{ value: string; label: string; note?: string }> {
-    const lane = resolveComposerLane();
-    if (!lane) {
-      return [];
-    }
-
-    const configuredProvider = lane === "api"
-      ? workspaceEnvelope.data?.workspace?.data?.provider?.api?.trim()
-      : workspaceEnvelope.data?.workspace?.data?.provider?.local?.trim();
-    const fallbackProvider = lane === "api"
-      ? settingsEnvelope.data?.agentDefaults?.data?.defaults?.api?.provider?.trim()
-      : settingsEnvelope.data?.agentDefaults?.data?.defaults?.local?.provider?.trim();
-    const providerId = configuredProvider || fallbackProvider || "";
-    if (!providerId) {
-      return [];
-    }
-
-    const provider = settingsEnvelope.data?.providers?.data?.providers?.[providerId];
-    const providerModels = Object.values(provider?.models ?? {})
-      .filter((entry) => Boolean(entry?.id?.trim()) && entry.enabled !== false)
-      .map((entry) => ({
-        value: entry.id?.trim() ?? "",
-        label: entry.name?.trim() || entry.id?.trim() || "",
-        note: provider?.name?.trim() || providerId,
-      }))
-      .filter((entry) => entry.value)
-      .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
-
+  function resolveProviderModelItems(settingsEnvelope: SettingsEnvelope): Array<{
+    key: string;
+    value: string;
+    label: string;
+    note?: string;
+    providerId: string;
+    providerLabel: string;
+  }> {
     const currentModel = currentBrainModel();
+    const providerModels = Object.values(settingsEnvelope.data?.providers?.data?.providers ?? {})
+      .filter((provider) => provider.enabled !== false && Boolean(provider.id?.trim()))
+      .flatMap((provider) =>
+        Object.values(provider.models ?? {})
+          .filter((entry) => Boolean(entry?.id?.trim()) && entry.enabled !== false)
+          .map((entry) => ({
+            key: `${provider.id}:${entry.id}`,
+            value: entry.id?.trim() ?? "",
+            label: entry.name?.trim() || entry.id?.trim() || "",
+            note: entry.name?.trim() && entry.name?.trim() !== entry.id?.trim()
+              ? entry.id?.trim() ?? ""
+              : provider.kind === "local"
+                ? "本地提供商"
+                : "API 提供商",
+            providerId: provider.id?.trim() ?? "",
+            providerLabel: provider.name?.trim() || provider.id?.trim() || "",
+          })),
+      )
+      .filter((entry) => entry.value && entry.providerId && entry.providerLabel)
+      .sort((left, right) =>
+        left.providerLabel.localeCompare(right.providerLabel, "zh-CN")
+        || left.label.localeCompare(right.label, "zh-CN"),
+      );
+
     if (currentModel && !providerModels.some((entry) => entry.value === currentModel)) {
       providerModels.unshift({
+        key: `current:${currentModel}`,
         value: currentModel,
         label: currentModel,
         note: "当前模型",
+        providerId: "__current__",
+        providerLabel: "当前选择",
       });
     }
 
-    return [
-      {
-        value: CLEAR_COMPOSER_MODEL_VALUE,
-        label: "清除指定模型",
-        note: "回到未指定状态",
-      },
-      ...providerModels,
-    ];
+    return providerModels;
+  }
+
+  const filteredComposerModelGroups = $derived.by(() => {
+    const query = normalizeComposerModelQuery(composerModelQuery);
+    const grouped = new Map<string, {
+      id: string;
+      label: string;
+      items: typeof composerModelItems;
+    }>();
+
+    for (const item of composerModelItems) {
+      if (
+        query
+        && ![
+          item.label,
+          item.value,
+          item.note,
+          item.providerLabel,
+          item.providerId,
+        ]
+          .filter(Boolean)
+          .some((candidate) => candidate.toLowerCase().includes(query))
+      ) {
+        continue;
+      }
+
+      const existing = grouped.get(item.providerId);
+      if (existing) {
+        existing.items.push(item);
+        continue;
+      }
+      grouped.set(item.providerId, {
+        id: item.providerId,
+        label: item.providerLabel,
+        items: [item],
+      });
+    }
+
+    return Array.from(grouped.values());
+  });
+
+  const composerModelClearVisible = $derived.by(() => {
+    const currentModel = currentBrainModel();
+    if (!currentModel) {
+      return false;
+    }
+    const query = normalizeComposerModelQuery(composerModelQuery);
+    if (!query) {
+      return true;
+    }
+    return [CLEAR_COMPOSER_MODEL_LABEL, CLEAR_COMPOSER_MODEL_NOTE, currentModel]
+      .some((candidate) => candidate.toLowerCase().includes(query));
+  });
+
+  const hasComposerModelMatch = $derived(
+    composerModelClearVisible || filteredComposerModelGroups.length > 0,
+  );
+
+  function hasAnyComposerModelCandidate(): boolean {
+    return composerModelItems.length > 0 || Boolean(currentBrainModel());
   }
 
   async function loadComposerModelItems(): Promise<void> {
@@ -393,11 +455,8 @@
     composerModelState = "loading";
     composerModelError = "";
     try {
-      const [settingsEnvelope, workspaceEnvelope] = await Promise.all([
-        bridge.runCommand<SettingsEnvelope>({ command: "settings" }),
-        bridge.readWorkspaceSettings<WorkspaceSettingsEnvelope>({ workspacePath }),
-      ]);
-      composerModelItems = resolveProviderModelItems(settingsEnvelope, workspaceEnvelope);
+      const settingsEnvelope = await bridge.runCommand<SettingsEnvelope>({ command: "settings" });
+      composerModelItems = resolveProviderModelItems(settingsEnvelope);
       composerModelState = "loaded";
     } catch (error) {
       composerModelItems = [];
@@ -408,6 +467,7 @@
 
   async function handleComposerModelOpenChange(nextOpen: boolean): Promise<void> {
     composerModelOpen = nextOpen;
+    composerModelQuery = "";
     if (nextOpen) {
       await loadComposerModelItems();
     }
@@ -1000,38 +1060,69 @@
                       <div class="border-b border-[#ececf0] px-3 py-2.5">
                         <p class="text-[12px] font-semibold text-[#111111]">切换模型</p>
                         <p class="mt-1 text-[11px] text-black/45">只改当前工作区大脑模型。</p>
+                        <label class="mt-2 flex items-center gap-2 rounded-[10px] border border-[#e4e5e8] bg-[#f7f7f8] px-2.5 py-2">
+                          <img src={searchLineIcon} alt="" class="h-3.5 w-3.5 shrink-0 opacity-45" />
+                          <input
+                            bind:value={composerModelQuery}
+                            class="w-full bg-transparent text-[12px] text-[#111111] outline-none placeholder:text-black/28"
+                            placeholder="搜索模型"
+                          />
+                        </label>
                       </div>
 
                       {#if composerModelState === "loading"}
                         <div class="px-3 py-4 text-[12px] text-black/45">模型列表加载中</div>
                       {:else if composerModelState === "error"}
                         <div class="px-3 py-4 text-[12px] text-red-500">{composerModelError || "模型列表加载失败"}</div>
-                      {:else if composerModelItems.length === 0}
-                        <div class="px-3 py-4 text-[12px] text-black/45">当前 provider 还没有可切换模型。</div>
+                      {:else if !hasAnyComposerModelCandidate()}
+                        <div class="px-3 py-4 text-[12px] text-black/45">当前没有可切换模型。</div>
+                      {:else if !hasComposerModelMatch}
+                        <div class="px-3 py-4 text-[12px] text-black/45">没有匹配模型。</div>
                       {:else}
-                        <div class="max-h-[280px] overflow-auto py-1.5">
-                          {#each composerModelItems as item (item.value)}
-                            {@const selected = (item.value === CLEAR_COMPOSER_MODEL_VALUE ? "" : item.value) === currentBrainModel() || (item.value === CLEAR_COMPOSER_MODEL_VALUE && !currentBrainModel())}
+                        <div class="max-h-[320px] overflow-auto py-1.5">
+                          {#if composerModelClearVisible}
                             <button
                               type="button"
-                              class={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition ${
-                                selected
-                                  ? "bg-[#f1f2f4] text-[#111111]"
-                                  : "text-[#171719] hover:bg-[#f7f8fa]"
-                              }`}
-                              onclick={() => void applyComposerModelSelection(item.value)}
+                              class="flex w-full items-start justify-between gap-3 px-3 py-2 text-left text-[#171719] transition hover:bg-[#f7f8fa]"
+                              onclick={() => void applyComposerModelSelection(CLEAR_COMPOSER_MODEL_VALUE)}
                               disabled={isSavingComposerModel}
                             >
                               <div class="min-w-0">
-                                <p class="truncate text-[12px] font-semibold">{item.label}</p>
-                                {#if item.note}
-                                  <p class="mt-0.5 text-[10px] text-black/40">{item.note}</p>
-                                {/if}
+                                <p class="truncate text-[12px] font-semibold">{CLEAR_COMPOSER_MODEL_LABEL}</p>
+                                <p class="mt-0.5 text-[10px] text-black/40">{CLEAR_COMPOSER_MODEL_NOTE}</p>
                               </div>
-                              {#if selected}
-                                <span class="shrink-0 text-[10px] font-medium text-black/40">当前</span>
-                              {/if}
                             </button>
+                          {/if}
+
+                          {#each filteredComposerModelGroups as group (group.id)}
+                            <section class="border-t border-[#ececf0] first:border-t-0">
+                              <div class="px-3 pb-1 pt-2">
+                                <p class="text-[10px] font-semibold tracking-[0.14em] text-black/34 uppercase">{group.label}</p>
+                              </div>
+                              {#each group.items as item (item.key)}
+                                {@const selected = item.value === currentBrainModel()}
+                                <button
+                                  type="button"
+                                  class={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition ${
+                                    selected
+                                      ? "bg-[#f1f2f4] text-[#111111]"
+                                      : "text-[#171719] hover:bg-[#f7f8fa]"
+                                  }`}
+                                  onclick={() => void applyComposerModelSelection(item.value)}
+                                  disabled={isSavingComposerModel}
+                                >
+                                  <div class="min-w-0">
+                                    <p class="truncate text-[12px] font-semibold">{item.label}</p>
+                                    {#if item.note}
+                                      <p class="mt-0.5 text-[10px] text-black/40">{item.note}</p>
+                                    {/if}
+                                  </div>
+                                  {#if selected}
+                                    <span class="shrink-0 text-[10px] font-medium text-black/40">当前</span>
+                                  {/if}
+                                </button>
+                              {/each}
+                            </section>
                           {/each}
                         </div>
                       {/if}
