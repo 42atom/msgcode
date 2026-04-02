@@ -8,12 +8,12 @@ interface CliOptions {
 }
 
 function usage(exitCode = 2): never {
-  console.error("Usage: node scripts/build-app-bundle.ts --bundle-root <path> [--output <path>] [--no-clean]");
+  console.error("Usage: node scripts/build-app-bundle.ts [--bundle-root <path>] [--output <path>] [--no-clean]");
   process.exit(exitCode);
 }
 
 function parseArgs(argv: string[]): CliOptions {
-  let bundleRoot = "";
+  let bundleRoot = path.join(process.cwd(), "artifacts", "desktop", "bundle-root");
   let outputPath = path.join(process.cwd(), "artifacts", "desktop", "MsgCode.app");
   let clean = true;
 
@@ -43,7 +43,6 @@ function parseArgs(argv: string[]): CliOptions {
     usage();
   }
 
-  if (!bundleRoot) usage();
   return { bundleRoot, outputPath, clean };
 }
 

@@ -27,6 +27,7 @@ export interface BuildArtifactResult {
   runtimeRoot: string;
   runtimeCliEntry: string;
   runtimeDaemonEntry: string;
+  runtimeDepsManifestPath: string;
   bundleLauncher: string;
   runtimeLauncher: string;
   manifestPath: string;
@@ -104,6 +105,7 @@ export async function buildArtifact(options: BuildArtifactOptions): Promise<Buil
   const runtimeDaemonEntry = resolveRequiredFile("compiled daemon entry", path.join(runtimeDistDir, "daemon.js"));
   const nodeModulesDir = resolveRequiredFile("node_modules dir", options.nodeModulesDir || path.join(projectRoot, "node_modules"));
   const nodeBinaryPath = resolveRequiredFile("node binary", options.nodeBinaryPath || process.execPath);
+  const depsManifestPath = resolveRequiredFile("deps manifest", path.join(projectRoot, "src", "deps", "manifest.json"));
   const appVersion = options.appVersion?.trim() || await readAppVersionFromPackageJson(projectRoot);
   const bootstrapDir = path.join(projectRoot, "bootstrap");
 
@@ -112,7 +114,7 @@ export async function buildArtifact(options: BuildArtifactOptions): Promise<Buil
   }
 
   if (options.clean !== false) {
-    await rm(outputRoot, { recursive: true, force: true });
+    await rm(outputRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 
   const runtimeRoot = path.join(outputRoot, "runtime");
@@ -123,10 +125,13 @@ export async function buildArtifact(options: BuildArtifactOptions): Promise<Buil
   const runtimeLauncher = path.join(runtimeRoot, "bin", "msgcode");
   const bundleLauncher = path.join(outputRoot, "bin", "msgcode");
   const manifestPath = path.join(outputRoot, "appliance.manifest");
+  const runtimeDepsManifestPath = path.join(runtimeDistTarget, "deps", "manifest.json");
 
   await mkdir(outputRoot, { recursive: true });
-  await cp(runtimeDistDir, runtimeDistTarget, { recursive: true });
-  await cp(nodeModulesDir, runtimeNodeModulesTarget, { recursive: true });
+  await cp(runtimeDistDir, runtimeDistTarget, { recursive: true, verbatimSymlinks: true });
+  await mkdir(path.dirname(runtimeDepsManifestPath), { recursive: true });
+  await cp(depsManifestPath, runtimeDepsManifestPath);
+  await cp(nodeModulesDir, runtimeNodeModulesTarget, { recursive: true, verbatimSymlinks: true });
   await mkdir(runtimeNodeDir, { recursive: true });
   const bundledNodePath = path.join(runtimeNodeDir, "node");
   await cp(nodeBinaryPath, bundledNodePath);
@@ -142,7 +147,7 @@ export async function buildArtifact(options: BuildArtifactOptions): Promise<Buil
 
   await mkdir(artifactBootstrapDir, { recursive: true });
   for (const scriptName of REQUIRED_BOOTSTRAP_SCRIPTS) {
-    await cp(path.join(bootstrapDir, scriptName), path.join(artifactBootstrapDir, scriptName));
+    await cp(path.join(bootstrapDir, scriptName), path.join(artifactBootstrapDir, scriptName), { verbatimSymlinks: true });
   }
 
   await writeFile(manifestPath, buildManifest(appVersion), "utf8");
@@ -153,6 +158,7 @@ export async function buildArtifact(options: BuildArtifactOptions): Promise<Buil
     runtimeRoot,
     runtimeCliEntry,
     runtimeDaemonEntry,
+    runtimeDepsManifestPath,
     bundleLauncher,
     runtimeLauncher,
     manifestPath,

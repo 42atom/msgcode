@@ -28,6 +28,15 @@ async function createFakeProject(projectRoot: string): Promise<void> {
     path.join(projectRoot, "package.json"),
     JSON.stringify({ name: "msgcode", version: "9.9.9-test" }, null, 2),
   );
+  await writeFile(
+    path.join(projectRoot, "src", "deps", "manifest.json"),
+    JSON.stringify({
+      version: 1,
+      requiredForStart: [],
+      requiredForJobs: [],
+      optional: [],
+    }, null, 2),
+  );
   await writeFile(path.join(projectRoot, "dist", "cli.js"), "console.log('cli');\n");
   await writeFile(path.join(projectRoot, "dist", "daemon.js"), "console.log('daemon');\n");
   await writeFile(path.join(projectRoot, "dist", "renderer-v2", "build", "index.html"), "<!doctype html>\n");
@@ -79,6 +88,7 @@ done
     expect(result.outputRoot).toBe(outputRoot);
     expect(existsSync(path.join(outputRoot, "runtime", "dist", "cli.js"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "runtime", "dist", "daemon.js"))).toBe(true);
+    expect(existsSync(path.join(outputRoot, "runtime", "dist", "deps", "manifest.json"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "runtime", "dist", "renderer-v2", "build", "index.html"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "runtime", "node_modules", "fake-dep", "index.js"))).toBe(true);
     expect(existsSync(path.join(outputRoot, "bootstrap", "install-appliance.sh"))).toBe(true);
@@ -99,6 +109,32 @@ done
     const manifest = await fs.readFile(path.join(outputRoot, "appliance.manifest"), "utf8");
     expect(manifest).toContain("MSGCODE_APPLIANCE_APP_VERSION=9.9.9-test");
     expect(manifest).toContain("MSGCODE_APPLIANCE_RUNTIME_DIR=runtime");
+
+    const depsManifest = await fs.readFile(path.join(outputRoot, "runtime", "dist", "deps", "manifest.json"), "utf8");
+    expect(depsManifest).toContain("\"requiredForStart\": []");
+  });
+
+  it("应能在同一路径连续重建 bundle-root", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const projectRoot = path.join(root, "project");
+    const outputRoot = path.join(root, "bundle-root");
+    await createFakeProject(projectRoot);
+
+    await buildArtifact({
+      projectRoot,
+      outputRoot,
+      nodeBinaryPath: process.execPath,
+    });
+
+    await expect(buildArtifact({
+      projectRoot,
+      outputRoot,
+      nodeBinaryPath: process.execPath,
+    })).resolves.toMatchObject({
+      outputRoot,
+      runtimeRoot: path.join(outputRoot, "runtime"),
+    });
   });
 
   it("缺少 compiled cli 入口时应直接失败", async () => {

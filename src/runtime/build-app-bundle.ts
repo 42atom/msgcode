@@ -1,6 +1,19 @@
-import { chmod, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { execFile } from "node:child_process";
 import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const EMBEDDED_RUNTIME_PRUNE_NODE_MODULES = [
+  ["electron"],
+  ["bun"],
+  ["typescript"],
+  ["bun-types"],
+  ["@cucumber"],
+  ["@types"],
+] as const;
+const EMBEDDED_RUNTIME_PRUNE_DIST_SUFFIXES = [".map", ".d.ts"] as const;
 
 export interface BuildAppBundleOptions {
   bundleRoot: string;
@@ -9,6 +22,7 @@ export interface BuildAppBundleOptions {
   bundleIdentifier?: string;
   executableName?: string;
   clean?: boolean;
+  signer?: (appPath: string) => Promise<void>;
 }
 
 export interface BuildAppBundleResult {
@@ -42,23 +56,6 @@ async function readManifestValue(manifestPath: string, key: string): Promise<str
   return value;
 }
 
-function buildLauncherScript(executableName: string): string {
-  return `#!/bin/sh
-set -eu
-SELF_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-CONTENTS_DIR=$(cd "$SELF_DIR/.." && pwd)
-BUNDLE_ROOT="$CONTENTS_DIR/Resources/bundle-root"
-LAUNCHER="$BUNDLE_ROOT/bin/msgcode"
-if [ ! -x "$LAUNCHER" ]; then
-  echo "Missing bundled launcher: $LAUNCHER" >&2
-  exit 2
-fi
-export MSGCODE_APP_HOST_EXECUTABLE="${executableName}"
-export MSGCODE_APP_BUNDLE_ROOT="$BUNDLE_ROOT"
-exec "$LAUNCHER" "$@"
-`;
-}
-
 function escapePlist(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -68,74 +65,144 @@ function escapePlist(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
-function buildInfoPlist(params: {
+function replacePlistStringValue(plist: string, key: string, value: string): string {
+  const pattern = new RegExp(`(<key>${key}<\\/key>\\s*<string>)([^<]*)(<\\/string>)`);
+  if (!pattern.test(plist)) {
+    throw new Error(`Missing plist key ${key}`);
+  }
+  return plist.replace(pattern, `$1${escapePlist(value)}$3`);
+}
+
+function patchElectronInfoPlist(plist: string, params: {
   appName: string;
-  executableName: string;
   bundleIdentifier: string;
   appVersion: string;
 }): string {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
-  <string>en</string>
-  <key>CFBundleDisplayName</key>
-  <string>${escapePlist(params.appName)}</string>
-  <key>CFBundleExecutable</key>
-  <string>${escapePlist(params.executableName)}</string>
-  <key>CFBundleIdentifier</key>
-  <string>${escapePlist(params.bundleIdentifier)}</string>
-  <key>CFBundleInfoDictionaryVersion</key>
-  <string>6.0</string>
-  <key>CFBundleName</key>
-  <string>${escapePlist(params.appName)}</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>CFBundleShortVersionString</key>
-  <string>${escapePlist(params.appVersion)}</string>
-  <key>CFBundleVersion</key>
-  <string>${escapePlist(params.appVersion)}</string>
-</dict>
-</plist>
+  let next = plist;
+  next = replacePlistStringValue(next, "CFBundleDisplayName", params.appName);
+  next = replacePlistStringValue(next, "CFBundleIdentifier", params.bundleIdentifier);
+  next = replacePlistStringValue(next, "CFBundleName", params.appName);
+  next = replacePlistStringValue(next, "CFBundleShortVersionString", params.appVersion);
+  next = replacePlistStringValue(next, "CFBundleVersion", params.appVersion);
+  return next;
+}
+
+function buildDesktopHostPackageJson(): string {
+  return JSON.stringify({
+    name: "msgcode-desktop-host",
+    private: true,
+    type: "module",
+    main: "bootstrap.mjs",
+  }, null, 2);
+}
+
+function buildDesktopHostBootstrap(): string {
+  return `import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const bundleRoot = path.join(process.resourcesPath, "bundle-root");
+const runtimeRoot = path.join(bundleRoot, "runtime");
+const entryPath = path.join(runtimeRoot, "dist", "electron", "main.js");
+
+process.env.MSGCODE_APP_BUNDLE_ROOT = process.env.MSGCODE_APP_BUNDLE_ROOT || bundleRoot;
+process.env.MSGCODE_ELECTRON_MAIN_ENTRY = process.env.MSGCODE_ELECTRON_MAIN_ENTRY || "1";
+process.env.MSGCODE_RUNTIME_ROOT = process.env.MSGCODE_RUNTIME_ROOT || runtimeRoot;
+process.chdir(runtimeRoot);
+
+await import(pathToFileURL(entryPath).toString());
 `;
+}
+
+//////  打包瘦身
+
+async function pruneFilesBySuffix(rootPath: string, suffixes: readonly string[]): Promise<void> {
+  if (!existsSync(rootPath)) {
+    return;
+  }
+
+  const entries = await readdir(rootPath, { withFileTypes: true });
+  for (const entry of entries) {
+    const entryPath = path.join(rootPath, entry.name);
+    if (entry.isDirectory()) {
+      await pruneFilesBySuffix(entryPath, suffixes);
+      continue;
+    }
+
+    if (suffixes.some((suffix) => entry.name.endsWith(suffix))) {
+      await rm(entryPath, { force: true });
+    }
+  }
+}
+
+async function pruneEmbeddedRuntime(embeddedBundleRoot: string): Promise<void> {
+  const runtimeRoot = path.join(embeddedBundleRoot, "runtime");
+  const runtimeNodeModulesPath = path.join(runtimeRoot, "node_modules");
+  const runtimeDistPath = path.join(runtimeRoot, "dist");
+
+  ////  删掉会和外层 app 重复、或仅服务构建测试的包
+  for (const pathParts of EMBEDDED_RUNTIME_PRUNE_NODE_MODULES) {
+    await rm(path.join(runtimeNodeModulesPath, ...pathParts), { recursive: true, force: true });
+  }
+
+  ////  dist 只保留运行所需 js/json/css/html
+  await pruneFilesBySuffix(runtimeDistPath, EMBEDDED_RUNTIME_PRUNE_DIST_SUFFIXES);
+}
+
+async function signAppBundle(appPath: string): Promise<void> {
+  if (process.platform !== "darwin") {
+    return;
+  }
+  await execFileAsync("codesign", ["--force", "--deep", "--sign", "-", appPath]);
 }
 
 export async function buildAppBundle(options: BuildAppBundleOptions): Promise<BuildAppBundleResult> {
   const bundleRoot = resolveRequiredPath("bundle-root", options.bundleRoot);
   const manifestPath = resolveRequiredPath("appliance manifest", path.join(bundleRoot, "appliance.manifest"));
-  resolveRequiredPath("bundled launcher", path.join(bundleRoot, "bin", "msgcode"));
+  const bundledElectronApp = resolveRequiredPath(
+    "bundled electron app",
+    path.join(bundleRoot, "runtime", "node_modules", "electron", "dist", "Electron.app"),
+  );
+  const bundledElectronPlist = resolveRequiredPath(
+    "bundled electron plist",
+    path.join(bundledElectronApp, "Contents", "Info.plist"),
+  );
   resolveRequiredPath("bundled runtime dir", path.join(bundleRoot, "runtime"));
   resolveRequiredPath("bundled bootstrap dir", path.join(bundleRoot, "bootstrap"));
 
   const outputPath = path.resolve(options.outputPath);
   const appName = options.appName?.trim() || "MsgCode";
-  const executableName = options.executableName?.trim() || "msgcode-host";
+  const executableName = options.executableName?.trim() || "Electron";
   const bundleIdentifier = options.bundleIdentifier?.trim() || "ai.msgcode.desktop";
   const appVersion = await readManifestValue(manifestPath, "MSGCODE_APPLIANCE_APP_VERSION");
+  const sourcePlist = await readFile(bundledElectronPlist, "utf8");
 
   if (options.clean !== false) {
     await rm(outputPath, { recursive: true, force: true });
   }
 
+  await cp(bundledElectronApp, outputPath, { recursive: true, verbatimSymlinks: true });
+
   const contentsPath = path.join(outputPath, "Contents");
-  const macosPath = path.join(contentsPath, "MacOS");
   const resourcesPath = path.join(contentsPath, "Resources");
+  const appHostPath = path.join(resourcesPath, "app");
   const embeddedBundleRoot = path.join(resourcesPath, "bundle-root");
-  const launcherPath = path.join(macosPath, executableName);
+  const launcherPath = path.join(contentsPath, "MacOS", executableName);
   const plistPath = path.join(contentsPath, "Info.plist");
 
-  await mkdir(macosPath, { recursive: true });
-  await mkdir(resourcesPath, { recursive: true });
-  await cp(bundleRoot, embeddedBundleRoot, { recursive: true });
-  await writeFile(launcherPath, buildLauncherScript(executableName), "utf8");
-  await chmod(launcherPath, 0o755);
+  await rm(appHostPath, { recursive: true, force: true });
+  await rm(embeddedBundleRoot, { recursive: true, force: true });
+  await mkdir(appHostPath, { recursive: true });
+  await cp(bundleRoot, embeddedBundleRoot, { recursive: true, verbatimSymlinks: true });
+  await pruneEmbeddedRuntime(embeddedBundleRoot);
+  await writeFile(path.join(appHostPath, "package.json"), buildDesktopHostPackageJson(), "utf8");
+  await writeFile(path.join(appHostPath, "bootstrap.mjs"), buildDesktopHostBootstrap(), "utf8");
   await writeFile(
     plistPath,
-    buildInfoPlist({ appName, executableName, bundleIdentifier, appVersion }),
+    patchElectronInfoPlist(sourcePlist, { appName, bundleIdentifier, appVersion }),
     "utf8"
   );
   await writeFile(path.join(contentsPath, "PkgInfo"), "APPL????", "utf8");
+  await (options.signer ?? signAppBundle)(outputPath);
 
   return {
     appPath: outputPath,

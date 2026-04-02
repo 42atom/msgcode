@@ -1,13 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { buildAppBundle } from "../src/runtime/build-app-bundle.js";
-
-const execFileAsync = promisify(execFile);
 
 async function makeTempRoot(): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), "msgcode-app-bundle-"));
@@ -23,20 +19,47 @@ async function writeExecutable(filePath: string, content: string): Promise<void>
   await fs.chmod(filePath, 0o755);
 }
 
-async function createFakeBundleRoot(bundleRoot: string): Promise<void> {
-  await writeExecutable(
-    path.join(bundleRoot, "bin", "msgcode"),
-    `#!/bin/sh
-set -eu
-printf '%s\n' "$0" >> "$MSGCODE_TEST_LOG"
-printf '%s\n' "$MSGCODE_APP_BUNDLE_ROOT" >> "$MSGCODE_TEST_LOG"
-for arg in "$@"; do
-  printf '%s\n' "$arg" >> "$MSGCODE_TEST_LOG"
-done
-`,
+async function createFakeElectronApp(electronAppPath: string): Promise<void> {
+  await writeFile(
+    path.join(electronAppPath, "Contents", "Info.plist"),
+    [
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+      "<plist version=\"1.0\">",
+      "<dict>",
+      "  <key>CFBundleDisplayName</key>",
+      "  <string>Electron</string>",
+      "  <key>CFBundleIdentifier</key>",
+      "  <string>com.github.electron</string>",
+      "  <key>CFBundleName</key>",
+      "  <string>Electron</string>",
+      "  <key>CFBundleShortVersionString</key>",
+      "  <string>1.0.0</string>",
+      "  <key>CFBundleVersion</key>",
+      "  <string>1.0.0</string>",
+      "</dict>",
+      "</plist>",
+      "",
+    ].join("\n"),
   );
-  await writeFile(path.join(bundleRoot, "runtime", "dist", "cli.js"), "console.log('cli');\n");
+  await writeExecutable(
+    path.join(electronAppPath, "Contents", "MacOS", "Electron"),
+    "#!/bin/sh\nexit 0\n",
+  );
+}
+
+async function createFakeBundleRoot(bundleRoot: string): Promise<void> {
+  await writeFile(path.join(bundleRoot, "runtime", "dist", "electron", "main.js"), "export {};\n");
+  await writeFile(path.join(bundleRoot, "runtime", "dist", "electron", "main.d.ts"), "export {};\n");
+  await writeFile(path.join(bundleRoot, "runtime", "dist", "electron", "main.js.map"), "{}\n");
+  await writeExecutable(path.join(bundleRoot, "runtime", "node", "bin", "node"), "#!/bin/sh\nexit 0\n");
   await writeExecutable(path.join(bundleRoot, "bootstrap", "install-appliance.sh"), "#!/bin/sh\nexit 0\n");
+  await createFakeElectronApp(
+    path.join(bundleRoot, "runtime", "node_modules", "electron", "dist", "Electron.app"),
+  );
+  await writeFile(path.join(bundleRoot, "runtime", "node_modules", "bun", "index.js"), "export {};\n");
+  await writeFile(path.join(bundleRoot, "runtime", "node_modules", "typescript", "lib", "tsc.js"), "export {};\n");
+  await writeFile(path.join(bundleRoot, "runtime", "node_modules", "@types", "fake", "index.d.ts"), "export {};\n");
+  await writeFile(path.join(bundleRoot, "runtime", "node_modules", "@cucumber", "cucumber", "index.js"), "export {};\n");
   await writeFile(
     path.join(bundleRoot, "appliance.manifest"),
     [
@@ -56,36 +79,41 @@ describe("app bundle host slice", () => {
     await Promise.all(tempRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
   });
 
-  it("应只消费 bundle-root 并产出可启动的 .app 骨架", async () => {
+  it("应复制 Electron.app 并写出包内 bootstrap 主入口合同", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);
     const bundleRoot = path.join(root, "bundle-root");
     const outputPath = path.join(root, "MsgCode.app");
-    const logPath = path.join(root, "host.log");
     await createFakeBundleRoot(bundleRoot);
 
     const result = await buildAppBundle({
       bundleRoot,
       outputPath,
+      signer: async () => {},
     });
 
     expect(result.appPath).toBe(outputPath);
-    expect(existsSync(path.join(outputPath, "Contents", "Info.plist"))).toBe(true);
+    expect(result.launcherPath).toBe(path.join(outputPath, "Contents", "MacOS", "Electron"));
     expect(existsSync(path.join(outputPath, "Contents", "PkgInfo"))).toBe(true);
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "appliance.manifest"))).toBe(true);
-    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "dist", "cli.js"))).toBe(true);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "dist", "electron", "main.js"))).toBe(true);
+    expect(existsSync(path.join(outputPath, "Contents", "MacOS", "Electron"))).toBe(true);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "dist", "electron", "main.d.ts"))).toBe(false);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "dist", "electron", "main.js.map"))).toBe(false);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "electron"))).toBe(false);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "bun"))).toBe(false);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "typescript"))).toBe(false);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "@types"))).toBe(false);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "@cucumber"))).toBe(false);
 
-    await execFileAsync(path.join(outputPath, "Contents", "MacOS", "msgcode-host"), ["status"], {
-      env: {
-        ...process.env,
-        MSGCODE_TEST_LOG: logPath,
-      },
-    });
+    const packageJson = await fs.readFile(path.join(outputPath, "Contents", "Resources", "app", "package.json"), "utf8");
+    expect(packageJson).toContain("\"main\": \"bootstrap.mjs\"");
 
-    const log = await fs.readFile(logPath, "utf8");
-    expect(log).toContain(path.join(outputPath, "Contents", "Resources", "bundle-root", "bin", "msgcode"));
-    expect(log).toContain(path.join(outputPath, "Contents", "Resources", "bundle-root"));
-    expect(log).toContain("status");
+    const bootstrap = await fs.readFile(path.join(outputPath, "Contents", "Resources", "app", "bootstrap.mjs"), "utf8");
+    expect(bootstrap).toContain("process.env.MSGCODE_APP_BUNDLE_ROOT = process.env.MSGCODE_APP_BUNDLE_ROOT || bundleRoot;");
+    expect(bootstrap).toContain("process.env.MSGCODE_ELECTRON_MAIN_ENTRY = process.env.MSGCODE_ELECTRON_MAIN_ENTRY || \"1\";");
+    expect(bootstrap).toContain("process.env.MSGCODE_RUNTIME_ROOT = process.env.MSGCODE_RUNTIME_ROOT || runtimeRoot;");
+    expect(bootstrap).toContain("await import(pathToFileURL(entryPath).toString());");
 
     const plist = await fs.readFile(path.join(outputPath, "Contents", "Info.plist"), "utf8");
     expect(plist).toContain("<string>MsgCode</string>");
@@ -97,13 +125,16 @@ describe("app bundle host slice", () => {
     const root = await makeTempRoot();
     tempRoots.push(root);
     const bundleRoot = path.join(root, "bundle-root");
-    await writeExecutable(path.join(bundleRoot, "bin", "msgcode"), "#!/bin/sh\nexit 0\n");
-    await writeFile(path.join(bundleRoot, "runtime", "dist", "cli.js"), "console.log('cli');\n");
+    await writeFile(path.join(bundleRoot, "runtime", "dist", "electron", "main.js"), "export {};\n");
+    await createFakeElectronApp(
+      path.join(bundleRoot, "runtime", "node_modules", "electron", "dist", "Electron.app"),
+    );
     await writeExecutable(path.join(bundleRoot, "bootstrap", "install-appliance.sh"), "#!/bin/sh\nexit 0\n");
 
     await expect(buildAppBundle({
       bundleRoot,
       outputPath: path.join(root, "MsgCode.app"),
+      signer: async () => {},
     })).rejects.toThrow("Missing appliance manifest");
   });
 });

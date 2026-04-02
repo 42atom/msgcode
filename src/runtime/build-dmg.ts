@@ -62,7 +62,10 @@ export async function buildDmg(options: BuildDmgOptions): Promise<BuildDmgResult
 
     await mkdir(path.dirname(outputPath), { recursive: true });
     await mkdir(stagingRoot, { recursive: true });
-    await cp(appPath, path.join(stagingRoot, path.basename(appPath)), { recursive: true });
+    await cp(appPath, path.join(stagingRoot, path.basename(appPath)), {
+      recursive: true,
+      verbatimSymlinks: true,
+    });
 
     await commandRunner(hdiutilPath, [
       "create",

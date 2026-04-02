@@ -29,12 +29,36 @@ describe("dmg packaging slice", () => {
     const calls: Array<{ file: string; args: string[] }> = [];
 
     await writeFile(path.join(appPath, "Contents", "Info.plist"), "<plist />\n");
+    await fs.mkdir(path.join(appPath, "Contents", "Frameworks", "Electron Framework.framework", "Versions", "A"), {
+      recursive: true,
+    });
+    await fs.symlink(
+      "A",
+      path.join(appPath, "Contents", "Frameworks", "Electron Framework.framework", "Versions", "Current"),
+    );
 
     const result = await buildDmg({
       appPath,
       outputPath,
       commandRunner: async (file, args) => {
         calls.push({ file, args });
+        const srcFolderIndex = args.indexOf("-srcfolder");
+        const stagingRoot = srcFolderIndex >= 0 ? args[srcFolderIndex + 1] : null;
+        if (!stagingRoot) {
+          throw new Error("Missing dmg staging root");
+        }
+        const copiedCurrent = await fs.readlink(
+          path.join(
+            stagingRoot,
+            "MsgCode.app",
+            "Contents",
+            "Frameworks",
+            "Electron Framework.framework",
+            "Versions",
+            "Current",
+          ),
+        );
+        expect(copiedCurrent).toBe("A");
         await fs.mkdir(path.dirname(outputPath), { recursive: true });
         await fs.writeFile(outputPath, "fake dmg", "utf8");
       },

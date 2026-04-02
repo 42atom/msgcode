@@ -8,12 +8,12 @@ interface CliOptions {
 }
 
 function usage(exitCode = 2): never {
-  console.error("Usage: node scripts/build-dmg.ts --app <path> [--output <path>] [--no-clean]");
+  console.error("Usage: node scripts/build-dmg.ts [--app <path>] [--output <path>] [--no-clean]");
   process.exit(exitCode);
 }
 
 function parseArgs(argv: string[]): CliOptions {
-  let appPath = "";
+  let appPath = path.join(process.cwd(), "artifacts", "desktop", "MsgCode.app");
   let outputPath = path.join(process.cwd(), "artifacts", "desktop", "MsgCode.dmg");
   let clean = true;
 
@@ -43,7 +43,6 @@ function parseArgs(argv: string[]): CliOptions {
     usage();
   }
 
-  if (!appPath) usage();
   return { appPath, outputPath, clean };
 }
 
