@@ -49,4 +49,31 @@ describe("tk0429: renderer-v2 main window main-normal layout alignment", () => {
     expect(source).toContain('grid grid-cols-[148px_minmax(0,1fr)_292px]');
     expect(source).toContain('grid grid-cols-[148px_minmax(0,1fr)_40px]');
   });
+
+  it("widens the center thread viewport when side panels collapse instead of pinning chat content to one max width", async () => {
+    const pagePath = path.join(process.cwd(), "src/renderer-v2/src/routes/+page.svelte");
+    const source = await fs.readFile(pagePath, "utf8");
+
+    expect(source).toContain("threadViewportWidthClass()");
+    expect(source).toContain('return "w-full max-w-[1180px]"');
+    expect(source).toContain('return "w-full max-w-[960px]"');
+    expect(source).toContain('return "w-full max-w-[760px]"');
+  });
+
+  it("keeps chat bubbles flat without per-message shadows for message list performance", async () => {
+    const pagePath = path.join(process.cwd(), "src/renderer-v2/src/routes/+page.svelte");
+    const source = await fs.readFile(pagePath, "utf8");
+
+    expect(source).not.toContain("shadow-[0_10px_24px_rgba(15,23,42,0.04)]");
+    expect(source).not.toContain("shadow-[0_10px_24px_rgba(15,23,42,0.05)]");
+  });
+
+  it("keeps the composer placeholder clean and moves send shortcut guidance to the send button hover hint", async () => {
+    const pagePath = path.join(process.cwd(), "src/renderer-v2/src/routes/+page.svelte");
+    const source = await fs.readFile(pagePath, "utf8");
+
+    expect(source).toContain('placeholder="在这里输入消息"');
+    expect(source).not.toContain("按下 ⌘↩ 发送");
+    expect(source).toContain('title="Enter 发送，Shift+Enter 换行"');
+  });
 });

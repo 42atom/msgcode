@@ -16,10 +16,15 @@ import { createHash } from "node:crypto";
 import { logger } from "../logger/index.js";
 import { getBranchModel } from "../config/workspace.js";
 import {
+  resolveApiProviderRuntime,
+  resolveProviderRecord,
+} from "../config/user-config.js";
+import {
   resolveLocalBackendRuntime,
   resolveLocalVisionModel,
   type LocalBackendRuntime,
 } from "../local-backend/registry.js";
+import { executeWithCapabilityCandidates } from "../runtime/capability-preferences.js";
 import {
   getModelServiceLeaseManager,
   createLocalModelReleaseAction,
@@ -57,6 +62,8 @@ export interface VisionOcrOptions {
   userQuery?: string;
   /** 模型 ID（可选，默认从配置读取） */
   modelId?: string;
+  /** provider ID（可选，默认走当前本地视觉 provider） */
+  providerId?: string;
   /** 超时时间（毫秒，默认 120000） */
   timeoutMs?: number;
   /** 最大文件大小（字节，默认 10MB） */
@@ -71,6 +78,31 @@ const VISION_TIMEOUT_MS = 120000;
 const VISION_MAX_BYTES = 10485760; // 10MB
 const MAX_IMAGE_DIMENSION = 2048; // 图片最大尺寸（宽或高）
 const VISION_MAX_OUTPUT_TOKENS = 2048; // 详细表格/文字提取至少保留 2k 输出预算
+
+type VisionRuntimeLike = Pick<
+  LocalBackendRuntime,
+  "id" | "baseUrl" | "apiKey" | "supportsModelLifecycle" | "modelsStatusPath"
+>;
+
+function resolveVisionRuntime(providerId?: string): VisionRuntimeLike {
+  if (!providerId) {
+    return resolveLocalBackendRuntime();
+  }
+
+  const provider = resolveProviderRecord(providerId);
+  if (provider.kind === "local") {
+    return resolveLocalBackendRuntime(provider.id);
+  }
+
+  const runtime = resolveApiProviderRuntime(provider.id);
+  return {
+    id: provider.id,
+    baseUrl: runtime.baseUrl,
+    apiKey: runtime.apiKey,
+    supportsModelLifecycle: false,
+    modelsStatusPath: undefined,
+  };
+}
 
 function normalizeVisionQuery(userQuery: string): string {
   return userQuery.trim().replace(/\s+/g, " ").toLowerCase();
@@ -236,7 +268,7 @@ interface OmlxModelsStatusResponse {
  * - 不做名字猜测，不做静默 fallback
  */
 async function ensureOmlxVisionModel(
-  runtime: LocalBackendRuntime,
+  runtime: VisionRuntimeLike,
   modelId: string,
   timeoutMs: number
 ): Promise<{ success: true } | { success: false; error: string }> {
@@ -320,7 +352,7 @@ async function ensureOmlxVisionModel(
  * - 一般 5xx/连接错误：最多 2 次普通重试
  */
 async function callLmStudioVisionOcr(
-  runtime: LocalBackendRuntime,
+  runtime: VisionRuntimeLike,
   imagePath: string,
   mimeType: string,
   modelId: string,
@@ -388,7 +420,7 @@ async function callLmStudioVisionOcr(
  * 单次 Vision API 调用（无重试）
  */
 async function callLmStudioVisionOcrOnce(
-  runtime: LocalBackendRuntime,
+  runtime: VisionRuntimeLike,
   imagePath: string,
   mimeType: string,
   modelId: string,
@@ -543,6 +575,23 @@ async function callLmStudioVisionOcrOnce(
  * @returns OCR 结果
  */
 export async function runVision(options: VisionOcrOptions): Promise<VisionOcrResult> {
+  if (!options.modelId) {
+    return await executeWithCapabilityCandidates({
+      capabilityId: "vision",
+      run: async (candidate) => {
+        const result = await runVision({
+          ...options,
+          providerId: candidate.providerId,
+          modelId: candidate.modelId,
+        });
+        if (!result.success) {
+          throw new Error(result.error || "vision failed");
+        }
+        return result;
+      },
+    });
+  }
+
   const startTime = Date.now();
   const result: VisionOcrResult = { success: false };
 
@@ -553,19 +602,22 @@ export async function runVision(options: VisionOcrOptions): Promise<VisionOcrRes
     maxBytes = parseInt(process.env.VISION_MAX_BYTES || String(VISION_MAX_BYTES), 10),
   } = options;
 
-  const localRuntime = resolveLocalBackendRuntime();
+  const visionRuntime = resolveVisionRuntime(options.providerId);
+  const localRuntime = !options.providerId || resolveProviderRecord(options.providerId).kind === "local"
+    ? resolveLocalBackendRuntime(options.providerId)
+    : null;
   const configuredVisionModel = await getBranchModel(workspacePath, "local", "vision");
   const modelId = options.modelId
     || configuredVisionModel
-    || resolveLocalVisionModel(localRuntime, "huihui-glm-4.6v-flash-abliterated-mlx");
-  const modelBaseUrl = localRuntime.baseUrl.replace(/\/+$/, "");
+    || (localRuntime ? resolveLocalVisionModel(localRuntime, "huihui-glm-4.6v-flash-abliterated-mlx") : "");
+  const modelBaseUrl = visionRuntime.baseUrl.replace(/\/+$/, "");
   const modelServiceLease = getModelServiceLeaseManager();
-  const modelServiceName = `vision:${localRuntime.id}:${modelId}`;
-  const releaseAction = localRuntime.supportsModelLifecycle
+  const modelServiceName = `vision:${visionRuntime.id}:${modelId}`;
+  const releaseAction = visionRuntime.supportsModelLifecycle
     ? createLocalModelReleaseAction({
         baseUrl: modelBaseUrl,
         model: modelId,
-        apiKey: localRuntime.apiKey,
+        apiKey: visionRuntime.apiKey,
         timeoutMs: 10_000,
       })
     : undefined;
@@ -578,7 +630,7 @@ export async function runVision(options: VisionOcrOptions): Promise<VisionOcrRes
   }
 
   // 1.5 OMLX 必须先确认当前模型真的是 VLM，避免图片误送到文本模型。
-  const visionCapability = await ensureOmlxVisionModel(localRuntime, modelId, timeoutMs);
+  const visionCapability = await ensureOmlxVisionModel(visionRuntime, modelId, timeoutMs);
   if (!visionCapability.success) {
     result.error = visionCapability.error;
     return result;
@@ -667,7 +719,7 @@ export async function runVision(options: VisionOcrOptions): Promise<VisionOcrRes
   // 7. 调用本地视觉模型 API
   const ocrResult = await modelServiceLease.withService(
     modelServiceName,
-    async () => callLmStudioVisionOcr(localRuntime, actualImagePath, mimeType, modelId, timeoutMs, options.userQuery),
+    async () => callLmStudioVisionOcr(visionRuntime, actualImagePath, mimeType, modelId, timeoutMs, options.userQuery),
     releaseAction
   );
 

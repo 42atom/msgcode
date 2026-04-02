@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { config } from "../config.js";
+import { getWorkspaceRootFromEnvOrDefault } from "../config/workspace-root.js";
 
 export interface WorkspaceIdentity {
   workspaceUid: string;
@@ -10,7 +10,7 @@ export interface WorkspaceIdentity {
 }
 
 function getWorkspaceRoot(): string {
-  return path.resolve(process.env.WORKSPACE_ROOT || config.workspaceRoot);
+  return getWorkspaceRootFromEnvOrDefault();
 }
 
 function getWorkspaceIdentityPath(workspacePath: string): string {

@@ -19,66 +19,57 @@ async function writeUserConfig(configDir: string): Promise<void> {
     providers: {
       openai: {
         id: "openai",
+        name: "OpenAI",
         kind: "api",
-        type: "openai",
-        label: "OpenAI",
+        protocol: "openai-compatible",
+        baseUrl: "https://json-openai.example",
+        apiKey: "json-openai-key",
         enabled: true,
-        connection: { baseUrl: "https://json-openai.example/v1" },
-        auth: { apiKey: "json-openai-key" },
+        fallbackTextModel: "gpt-json",
         models: {},
       },
       deepseek: {
         id: "deepseek",
+        name: "DeepSeek",
         kind: "api",
-        type: "deepseek",
-        label: "DeepSeek",
+        protocol: "openai-compatible",
+        baseUrl: "https://json-deepseek.example",
+        apiKey: "json-deepseek-key",
         enabled: true,
-        connection: { baseUrl: "https://json-deepseek.example" },
-        auth: { apiKey: "json-deepseek-key" },
+        fallbackTextModel: "deepseek-chat",
         models: {},
       },
       minimax: {
         id: "minimax",
+        name: "MiniMax",
         kind: "api",
-        type: "minimax",
-        label: "MiniMax",
+        protocol: "anthropic-compatible",
+        baseUrl: "https://json-minimax-anthropic.example",
+        apiKey: "json-minimax-key",
         enabled: true,
-        connection: { baseUrl: "https://json-minimax.example" },
-        auth: { apiKey: "json-minimax-key" },
-        runtime: { anthropicBaseUrl: "https://json-minimax-anthropic.example" },
+        fallbackTextModel: "MiniMax-M1",
         models: {},
       },
       lmstudio: {
         id: "lmstudio",
+        name: "LM Studio",
         kind: "local",
-        type: "lmstudio",
-        label: "LM Studio",
+        protocol: "openai-compatible",
+        baseUrl: "http://127.0.0.1:1234",
+        apiKey: "json-lmstudio-key",
         enabled: true,
-        connection: { baseUrl: "http://127.0.0.1:1234" },
-        auth: { apiKey: "json-lmstudio-key" },
-        runtime: {
-          nativeApiEnabled: true,
-          supportsModelLifecycle: true,
-          modelsListPath: "/api/v1/models",
-          timeoutMs: 120000,
-        },
+        fallbackTextModel: "local-json",
         models: {},
       },
       omlx: {
         id: "omlx",
+        name: "OMLX",
         kind: "local",
-        type: "omlx",
-        label: "OMLX",
+        protocol: "openai-compatible",
+        baseUrl: "http://127.0.0.1:8000",
+        apiKey: "json-omlx-key",
         enabled: false,
-        connection: { baseUrl: "http://127.0.0.1:8000" },
-        auth: { apiKey: "json-omlx-key" },
-        runtime: {
-          nativeApiEnabled: false,
-          supportsModelLifecycle: false,
-          modelsListPath: "/v1/models",
-          modelsStatusPath: "/v1/models/status",
-          timeoutMs: 120000,
-        },
+        fallbackTextModel: "omlx-json",
         models: {},
       },
     },
@@ -91,17 +82,9 @@ async function writeUserConfig(configDir: string): Promise<void> {
     defaults: {
       api: {
         provider: "openai",
-        slots: {
-          text: { model: "gpt-json" },
-        },
       },
       local: {
         provider: "lmstudio",
-        slots: {
-          text: { model: "local-json" },
-          vision: { model: "vision-json" },
-          embedding: { model: "embedding-json" },
-        },
       },
       tmux: {
         client: "codex",
@@ -202,13 +185,20 @@ describe("P7-TK0409: provider/model 真相基线", () => {
     await fs.rm(tmpRoot, { recursive: true, force: true });
   });
 
-  it("provider registry 应只读 providers.json，不再透传 env:* 引用", async () => {
-    const { readProviderRegistry } = await loadModule<typeof import("../src/config/providers.js")>("../src/config/providers.js");
+  it("providers.json 读面应只认结构化配置真相，不再透传 env:* 引用", async () => {
+    const { readProvidersConfig } = await loadModule<typeof import("../src/config/user-config.js")>("../src/config/user-config.js");
 
-    const registry = await readProviderRegistry();
-    expect(registry.providers.openai.connection?.baseUrl).toBe("https://json-openai.example/v1");
-    expect(registry.providers.openai.auth?.apiKey).toBe("json-openai-key");
-    expect(registry.providers.openai).not.toHaveProperty("apiKeyRef");
+    const providers = readProvidersConfig();
+    expect(providers.providers.openai.baseUrl).toBe("https://json-openai.example");
+    expect(providers.providers.openai.apiKeys).toEqual([
+      {
+        id: "key-1",
+        label: "Primary Key",
+        apiKey: "json-openai-key",
+        enabled: true,
+      },
+    ]);
+    expect(providers.providers.openai).not.toHaveProperty("apiKeyRef");
   });
 
   it("agent backend runtime 应优先使用 JSON provider/model/secrets", async () => {
@@ -216,7 +206,7 @@ describe("P7-TK0409: provider/model 真相基线", () => {
 
     const runtime = resolveAgentBackendRuntime();
     expect(runtime.id).toBe("openai");
-    expect(runtime.baseUrl).toBe("https://json-openai.example/v1");
+    expect(runtime.baseUrl).toBe("https://json-openai.example");
     expect(runtime.apiKey).toBe("json-openai-key");
     expect(runtime.model).toBe("gpt-json");
   });
@@ -232,8 +222,8 @@ describe("P7-TK0409: provider/model 真相基线", () => {
 
   it("缺少 providers.json 时应明确失败", async () => {
     await fs.rm(path.join(configDir, "providers.json"));
-    const { readProviderRegistry } = await loadModule<typeof import("../src/config/providers.js")>("../src/config/providers.js");
+    const { readProvidersConfig } = await loadModule<typeof import("../src/config/user-config.js")>("../src/config/user-config.js");
 
-    await expect(readProviderRegistry()).rejects.toThrow(/providers\.json/);
+    expect(() => readProvidersConfig()).toThrow(/providers\.json/);
   });
 });

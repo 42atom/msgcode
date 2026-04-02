@@ -170,7 +170,11 @@ describe("tk0427: renderer-v2 settings general first slice", () => {
     const layoutPath = path.join(process.cwd(), "src/renderer-v2/src/routes/settings/+layout.svelte");
     const source = await fs.readFile(layoutPath, "utf8");
 
-    expect(source).toContain('grid h-screen grid-cols-[191px_minmax(0,1fr)]');
+    expect(source).toContain('grid h-screen grid-cols-[156px_minmax(0,1fr)]');
+    expect(source).toContain('px-2 py-2');
+    expect(source).toContain('w-[140px]');
+    expect(source).not.toContain('href="#/"');
+    expect(source).not.toContain("返回工作台");
     expect(source).not.toContain("Preferences");
     expect(source).not.toContain("renderer-v2");
   });

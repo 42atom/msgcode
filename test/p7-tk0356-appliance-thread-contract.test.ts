@@ -157,6 +157,81 @@ describe("appliance thread contract", () => {
     expect(payload.data.schedules[0].message).toBe("通知用户去学校接娃");
   });
 
+  it("应按时间正序输出消息，避免 renderer 把旧 user 误判成最新一轮", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const homeRoot = path.join(root, "home");
+    const workspaceRoot = path.join(root, "workspaces");
+    const workspacePath = path.join(workspaceRoot, "family");
+    const threadsDir = path.join(workspacePath, ".msgcode", "threads");
+
+    await fs.mkdir(path.join(homeRoot, ".config", "msgcode"), { recursive: true });
+    await fs.mkdir(threadsDir, { recursive: true });
+
+    await fs.writeFile(
+      path.join(threadsDir, "2026-03-31_renderer-order.md"),
+      [
+        "---",
+        "threadId: thread-order",
+        "chatId: web:thread-order",
+        "title: 顺序验证",
+        "transport: web",
+        `workspacePath: ${workspacePath}`,
+        "createdAt: 2026-03-31T08:00:00.000Z",
+        "---",
+        "",
+        "## Turn 1 - 2026-03-31T08:00:01.000Z",
+        "",
+        "### User",
+        "第一句",
+        "",
+        "## Turn 2 - 2026-03-31T08:00:02.000Z",
+        "",
+        "### Assistant",
+        "第二句回复",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const { stdout } = await execFileAsync("node", [
+      "--import",
+      "tsx",
+      "src/cli.ts",
+      "appliance",
+      "thread",
+      "--workspace",
+      "family",
+      "--thread-id",
+      "thread-order",
+      "--json",
+    ], {
+      cwd: "/Users/admin/GitProjects/msgcode",
+      env: {
+        ...process.env,
+        HOME: homeRoot,
+        WORKSPACE_ROOT: workspaceRoot,
+      },
+    });
+
+    const payload = JSON.parse(stdout);
+    expect(payload.exitCode).toBe(0);
+    expect(payload.data.thread.lastTurnAt).toBe("2026-03-31T08:00:02.000Z");
+    expect(payload.data.thread.messages).toHaveLength(2);
+    expect(payload.data.thread.messages[0]).toEqual({
+      turn: 1,
+      at: "2026-03-31T08:00:01.000Z",
+      user: "第一句",
+      assistant: "",
+    });
+    expect(payload.data.thread.messages[1]).toEqual({
+      turn: 2,
+      at: "2026-03-31T08:00:02.000Z",
+      user: "",
+      assistant: "第二句回复",
+    });
+  });
+
   it("缺少目标线程时应报错，但其他侧栏数据仍可返回", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);

@@ -26,12 +26,18 @@ links: []
 |---|---|---|---|
 | settings-nav-icon | `settings-line.svg` | `routes/+page.svelte` `routes/settings/+layout.svelte` | Settings 入口与导航 |
 | workspace-nav-icon | `workspace-line.svg` | `routes/settings/+layout.svelte` | Settings 左栏 Workspace |
+| api-provider-nav-icon | `ai-line.svg` | `routes/settings/+layout.svelte` | Settings 左栏 API 提供商 |
+| local-provider-nav-icon | `docker-model.svg` | `routes/settings/+layout.svelte` | Settings 左栏 本地提供商 |
+| identity-nav-icon | `user-line.svg` | `routes/settings/+layout.svelte` | Settings 左栏 我的身份 |
 | add-workspace-dir-icon | `new-workspace.svg` | `routes/settings/workspace/+page.svelte` | “添加其他目录”入口 |
 | select-chevron-icon | `chevron-down.svg` | `ui/select/*` | Select 展开箭头 |
 | finder-open-icon | `finder-line.svg` | 待接入 | 打开目录 / 在 Finder 中显示 |
 | more-actions-icon | `more-line.svg` | 待接入 | 更多操作 |
 | close-action-icon | `close-line.svg` | 待接入 | 关闭 / 清除 / dismiss |
+| delete-action-icon | `trash-line.svg` | `settings-providers-editor.svelte` | 删除 provider / remove |
 | external-link-icon | `external-link-line.svg` | 待接入 | 外链 / 打开外部资源 |
+| secret-visible-icon | `eye-line.svg` | `settings-providers-editor.svelte` `settings/channels/feishu/+page.svelte` | 显示密钥 / secret visible |
+| secret-hidden-icon | `eye-off-line.svg` | `settings-providers-editor.svelte` `settings/channels/feishu/+page.svelte` | 隐藏密钥 / secret hidden |
 
 ## 主窗口一级导航建议
 

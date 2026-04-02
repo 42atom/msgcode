@@ -23,6 +23,7 @@ export type UserProviderId = UserApiProviderId | UserLocalProviderId;
 export type UserAgentLane = "api" | "local" | "tmux";
 export type UserModelSlot = "text" | "vision" | "tts" | "asr" | "embedding";
 export type UserTmuxClient = "codex" | "claude-code";
+export type UserCapabilityPreferenceId = "brain" | "vision" | "tts" | "asr";
 
 export interface ProviderModelRecord {
   id: string;
@@ -35,13 +36,20 @@ export interface ProviderModelRecord {
   override?: Record<string, unknown>;
 }
 
+export interface UserProviderKeyRecord {
+  id: string;
+  label: string;
+  apiKey: string;
+  enabled: boolean;
+}
+
 export interface UserProviderRecord {
   id: string;
   name: string;
   kind: ProviderKind;
   protocol: ProviderProtocol;
   baseUrl: string;
-  apiKey: string;
+  apiKeys: UserProviderKeyRecord[];
   enabled: boolean;
   fallbackTextModel?: string;
   models: Record<string, ProviderModelRecord>;
@@ -56,6 +64,16 @@ export interface UserProvidersConfig {
 export interface UserAgentDefaultBranch {
   provider?: string;
   slots?: Partial<Record<UserModelSlot, { provider?: string; model?: string }>>;
+}
+
+export interface UserCapabilityCandidateRecord {
+  providerId: string;
+  modelId: string;
+  enabled: boolean;
+}
+
+export interface UserCapabilityPreferenceRecord {
+  candidates: UserCapabilityCandidateRecord[];
 }
 
 export interface UserAgentDefaultsConfig {
@@ -74,6 +92,7 @@ export interface UserAgentDefaultsConfig {
     ttsAutoMaxChars?: number;
     qwenTtsRefAudio?: string;
   };
+  capabilities?: Partial<Record<UserCapabilityPreferenceId, UserCapabilityPreferenceRecord>>;
 }
 
 export interface UserRuntimeGlobalConfig {
@@ -132,6 +151,8 @@ export interface ResolvedApiProviderRuntime {
   providerId: string;
   baseUrl: string;
   protocol: ProviderProtocol;
+  apiKeys: UserProviderKeyRecord[];
+  activeApiKeyId?: string;
   apiKey: string;
   model?: string;
   timeoutMs?: number;
@@ -144,6 +165,8 @@ export interface ResolvedLocalProviderRuntime {
   providerId: string;
   protocol: ProviderProtocol;
   baseUrl: string;
+  apiKeys: UserProviderKeyRecord[];
+  activeApiKeyId?: string;
   apiKey?: string;
   model?: string;
   visionModel?: string;
@@ -251,6 +274,226 @@ function parseCsv(value: unknown): string[] {
     .filter(Boolean);
 }
 
+function slugifyProviderKeyId(value: unknown, fallback: string): string {
+  const normalized = trimString(value)
+    ?.toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return normalized || fallback;
+}
+
+function normalizeProviderKeyRecord(
+  providerId: string,
+  value: unknown,
+  index: number,
+): UserProviderKeyRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`providers.${providerId}.apiKeys[${index}] 必须是对象`);
+  }
+  const record = value as Record<string, unknown>;
+  const fallbackId = `key-${index + 1}`;
+  return {
+    id: slugifyProviderKeyId(record.id, fallbackId),
+    label: trimString(record.label) ?? `Key ${index + 1}`,
+    apiKey: typeof record.apiKey === "string" ? record.apiKey.trim() : "",
+    enabled: parseBoolean(record.enabled) ?? true,
+  };
+}
+
+function buildLegacyProviderKeys(apiKey: unknown): UserProviderKeyRecord[] {
+  const normalized = trimString(apiKey);
+  if (!normalized) {
+    return [];
+  }
+  return [
+    {
+      id: "key-1",
+      label: "Primary Key",
+      apiKey: normalized,
+      enabled: true,
+    },
+  ];
+}
+
+function normalizeProviderApiKeys(
+  providerId: string,
+  value: unknown,
+  legacyApiKey?: unknown,
+): UserProviderKeyRecord[] {
+  if (Array.isArray(value)) {
+    return value.map((entry, index) => normalizeProviderKeyRecord(providerId, entry, index));
+  }
+  if (typeof value === "undefined") {
+    return buildLegacyProviderKeys(legacyApiKey);
+  }
+  throw new Error(`providers.${providerId}.apiKeys 必须是数组`);
+}
+
+function normalizeProviderRecordShape(
+  providerId: string,
+  value: unknown,
+): UserProviderRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`providers.${providerId} 必须是对象`);
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    id: trimString(record.id) ?? providerId,
+    name: trimString(record.name) ?? providerId,
+    kind: record.kind as ProviderKind,
+    protocol: record.protocol as ProviderProtocol,
+    baseUrl: typeof record.baseUrl === "string" ? record.baseUrl.trim() : "",
+    apiKeys: normalizeProviderApiKeys(providerId, record.apiKeys, record.apiKey),
+    enabled: parseBoolean(record.enabled) ?? false,
+    fallbackTextModel: trimString(record.fallbackTextModel),
+    models: (record.models && typeof record.models === "object" && !Array.isArray(record.models))
+      ? record.models as Record<string, ProviderModelRecord>
+      : {},
+  };
+}
+
+function normalizeProvidersConfigShape(parsed: UserProvidersConfig | Record<string, unknown>): UserProvidersConfig {
+  const providersRecord = (parsed as { providers?: unknown }).providers;
+  if (!providersRecord || typeof providersRecord !== "object" || Array.isArray(providersRecord)) {
+    throw new Error(`${PROVIDERS_FILE} 缺少 providers`);
+  }
+
+  const providers = Object.entries(providersRecord as Record<string, unknown>)
+    .reduce<Record<string, UserProviderRecord>>((acc, [providerId, value]) => {
+      acc[providerId] = normalizeProviderRecordShape(providerId, value);
+      return acc;
+    }, {});
+
+  return {
+    version: parsePositiveInt((parsed as { version?: unknown }).version) ?? USER_CONFIG_VERSION,
+    updatedAtMs: parsePositiveInt((parsed as { updatedAtMs?: unknown }).updatedAtMs) ?? 0,
+    providers,
+  };
+}
+
+function normalizeCapabilityCandidateRecord(
+  capabilityId: UserCapabilityPreferenceId,
+  value: unknown,
+  index: number,
+): UserCapabilityCandidateRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`capabilities.${capabilityId}.candidates[${index}] 必须是对象`);
+  }
+  const record = value as Record<string, unknown>;
+  const providerId = trimString(record.providerId);
+  if (!providerId) {
+    throw new Error(`capabilities.${capabilityId}.candidates[${index}] 缺少 providerId`);
+  }
+  const modelId = trimString(record.modelId);
+  if (!modelId) {
+    throw new Error(`capabilities.${capabilityId}.candidates[${index}] 缺少 modelId`);
+  }
+  return {
+    providerId,
+    modelId,
+    enabled: parseBoolean(record.enabled) ?? true,
+  };
+}
+
+function normalizeCapabilityPreferenceRecord(
+  capabilityId: UserCapabilityPreferenceId,
+  value: unknown,
+): UserCapabilityPreferenceRecord {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`capabilities.${capabilityId} 必须是对象`);
+  }
+  const record = value as Record<string, unknown>;
+  const rawCandidates = record.candidates;
+  if (!Array.isArray(rawCandidates)) {
+    throw new Error(`capabilities.${capabilityId}.candidates 必须是数组`);
+  }
+
+  const seen = new Set<string>();
+  const candidates = rawCandidates.map((entry, index) => {
+    const normalized = normalizeCapabilityCandidateRecord(capabilityId, entry, index);
+    const dedupeKey = `${normalized.providerId}::${normalized.modelId}`;
+    if (seen.has(dedupeKey)) {
+      throw new Error(`capabilities.${capabilityId}.candidates 存在重复候选: ${normalized.providerId}/${normalized.modelId}`);
+    }
+    seen.add(dedupeKey);
+    return normalized;
+  });
+
+  return { candidates };
+}
+
+function buildDefaultCapabilityPreferences(): Record<UserCapabilityPreferenceId, UserCapabilityPreferenceRecord> {
+  return {
+    brain: { candidates: [] },
+    vision: { candidates: [] },
+    tts: { candidates: [] },
+    asr: { candidates: [] },
+  };
+}
+
+function normalizeAgentDefaultsConfigShape(
+  parsed: UserAgentDefaultsConfig | Record<string, unknown>,
+): UserAgentDefaultsConfig {
+  const defaultsRecord = (parsed as { defaults?: unknown }).defaults;
+  if (!defaultsRecord || typeof defaultsRecord !== "object" || Array.isArray(defaultsRecord)) {
+    throw new Error(`${AGENT_DEFAULTS_FILE} 缺少 defaults`);
+  }
+
+  const defaults = defaultsRecord as Record<string, unknown>;
+  const apiDefaults = (defaults.api && typeof defaults.api === "object" && !Array.isArray(defaults.api))
+    ? defaults.api as Record<string, unknown>
+    : {};
+  const localDefaults = (defaults.local && typeof defaults.local === "object" && !Array.isArray(defaults.local))
+    ? defaults.local as Record<string, unknown>
+    : {};
+  const tmuxDefaults = (defaults.tmux && typeof defaults.tmux === "object" && !Array.isArray(defaults.tmux))
+    ? defaults.tmux as Record<string, unknown>
+    : {};
+
+  const rawCapabilities = (parsed as { capabilities?: unknown }).capabilities;
+  const nextCapabilities = buildDefaultCapabilityPreferences();
+  if (rawCapabilities && typeof rawCapabilities === "object" && !Array.isArray(rawCapabilities)) {
+    for (const capabilityId of ["brain", "vision", "tts", "asr"] as const) {
+      const rawValue = (rawCapabilities as Record<string, unknown>)[capabilityId];
+      if (typeof rawValue === "undefined") {
+        continue;
+      }
+      nextCapabilities[capabilityId] = normalizeCapabilityPreferenceRecord(capabilityId, rawValue);
+    }
+  } else if (typeof rawCapabilities !== "undefined") {
+    throw new Error(`${AGENT_DEFAULTS_FILE}.capabilities 必须是对象`);
+  }
+
+  return {
+    version: parsePositiveInt((parsed as { version?: unknown }).version) ?? USER_CONFIG_VERSION,
+    updatedAtMs: parsePositiveInt((parsed as { updatedAtMs?: unknown }).updatedAtMs) ?? 0,
+    activeLane: (trimString((parsed as { activeLane?: unknown }).activeLane) as UserAgentLane | undefined) ?? "api",
+    defaults: {
+      api: {
+        provider: trimString(apiDefaults.provider) ?? "minimax",
+        slots: typeof apiDefaults.slots === "object" && apiDefaults.slots && !Array.isArray(apiDefaults.slots)
+          ? apiDefaults.slots as UserAgentDefaultBranch["slots"]
+          : undefined,
+      },
+      local: {
+        provider: trimString(localDefaults.provider) ?? "lmstudio",
+        slots: typeof localDefaults.slots === "object" && localDefaults.slots && !Array.isArray(localDefaults.slots)
+          ? localDefaults.slots as UserAgentDefaultBranch["slots"]
+          : undefined,
+      },
+      tmux: {
+        client: trimString(tmuxDefaults.client) as UserTmuxClient | undefined ?? "codex",
+      },
+    },
+    features: {
+      enableMcp: parseBoolean((parsed as { features?: Record<string, unknown> }).features?.enableMcp) ?? false,
+      ttsAutoMaxChars: parsePositiveInt((parsed as { features?: Record<string, unknown> }).features?.ttsAutoMaxChars) ?? 240,
+      qwenTtsRefAudio: trimString((parsed as { features?: Record<string, unknown> }).features?.qwenTtsRefAudio) ?? "",
+    },
+    capabilities: nextCapabilities,
+  };
+}
+
 function readJsonObject<T>(filePath: string, label: string): T | undefined {
   if (!fs.existsSync(filePath)) {
     return undefined;
@@ -285,7 +528,7 @@ function buildProviderRecordFromCatalog(entry: ProviderCatalogEntry): UserProvid
     kind: entry.kind,
     protocol: entry.protocol,
     baseUrl: entry.baseUrl,
-    apiKey: "",
+    apiKeys: [],
     enabled: entry.id === "minimax" || entry.id === "lmstudio",
     fallbackTextModel: resolveProviderDefaultFallbackModel({
       providerId: entry.id,
@@ -340,6 +583,7 @@ export function buildDefaultAgentDefaultsConfig(): UserAgentDefaultsConfig {
       ttsAutoMaxChars: 240,
       qwenTtsRefAudio: "",
     },
+    capabilities: buildDefaultCapabilityPreferences(),
   };
 }
 
@@ -448,21 +692,21 @@ function isLocalProviderAlias(providerId: string): boolean {
 export function readProvidersConfig(env: NodeJS.ProcessEnv = process.env): UserProvidersConfig {
   const filePath = getProvidersConfigPath(env);
   assertStructuredConfigPresent(filePath, PROVIDERS_FILE, env);
-  const parsed = readJsonObject<UserProvidersConfig>(filePath, PROVIDERS_FILE);
+  const parsed = readJsonObject<Record<string, unknown>>(filePath, PROVIDERS_FILE);
   if (!parsed) {
     throw buildMissingConfigError(filePath, PROVIDERS_FILE);
   }
-  return parsed;
+  return normalizeProvidersConfigShape(parsed);
 }
 
 export function readAgentDefaultsConfig(env: NodeJS.ProcessEnv = process.env): UserAgentDefaultsConfig {
   const filePath = getAgentDefaultsConfigPath(env);
   assertStructuredConfigPresent(filePath, AGENT_DEFAULTS_FILE, env);
-  const parsed = readJsonObject<UserAgentDefaultsConfig>(filePath, AGENT_DEFAULTS_FILE);
+  const parsed = readJsonObject<Record<string, unknown>>(filePath, AGENT_DEFAULTS_FILE);
   if (!parsed) {
     throw buildMissingConfigError(filePath, AGENT_DEFAULTS_FILE);
   }
-  return parsed;
+  return normalizeAgentDefaultsConfigShape(parsed);
 }
 
 export function readRuntimeGlobalConfig(env: NodeJS.ProcessEnv = process.env): UserRuntimeGlobalConfig {
@@ -485,8 +729,9 @@ export async function writeProvidersConfig(
   next: UserProvidersConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
+  const normalized = normalizeProvidersConfigShape(next as unknown as Record<string, unknown>);
   await writeSecretFile(getProvidersConfigPath(env), {
-    ...next,
+    ...normalized,
     version: USER_CONFIG_VERSION,
     updatedAtMs: getCurrentTimestamp(),
   } satisfies UserProvidersConfig);
@@ -496,8 +741,9 @@ export async function writeAgentDefaultsConfig(
   next: UserAgentDefaultsConfig,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<void> {
+  const normalized = normalizeAgentDefaultsConfigShape(next as unknown as Record<string, unknown>);
   await writeSecretFile(getAgentDefaultsConfigPath(env), {
-    ...next,
+    ...normalized,
     version: USER_CONFIG_VERSION,
     updatedAtMs: getCurrentTimestamp(),
   } satisfies UserAgentDefaultsConfig);
@@ -602,6 +848,14 @@ function resolveProviderFallbackModel(provider: UserProviderRecord): string | un
   return trimString(provider.fallbackTextModel);
 }
 
+export function resolveUsableProviderApiKeys(provider: UserProviderRecord): UserProviderKeyRecord[] {
+  return (provider.apiKeys ?? []).filter((entry) => entry.enabled !== false && Boolean(trimString(entry.apiKey)));
+}
+
+export function resolvePrimaryProviderApiKey(provider: UserProviderRecord): UserProviderKeyRecord | undefined {
+  return resolveUsableProviderApiKeys(provider)[0];
+}
+
 export function resolveActiveAgentLane(env: NodeJS.ProcessEnv = process.env): UserAgentLane {
   const defaults = readAgentDefaultsConfig(env);
   const lane = defaults.activeLane;
@@ -652,12 +906,18 @@ export function resolveApiProviderRuntime(
   if (provider.kind !== "api") {
     throw new Error(`provider ${resolvedProviderId} 不是 api provider`);
   }
+  const activeKey = resolvePrimaryProviderApiKey(provider);
+  if (!activeKey) {
+    throw new Error(`providers.json 缺少 ${resolvedProviderId}.apiKeys`);
+  }
 
   return {
     providerId: resolvedProviderId,
     baseUrl: requireProviderString(provider.baseUrl, "baseUrl", resolvedProviderId),
     protocol: provider.protocol,
-    apiKey: requireProviderString(provider.apiKey, "apiKey", resolvedProviderId),
+    apiKeys: provider.apiKeys ?? [],
+    activeApiKeyId: activeKey.id,
+    apiKey: requireProviderString(activeKey.apiKey, "apiKeys", resolvedProviderId),
     model: resolveProviderFallbackModel(provider),
     timeoutMs: resolveProviderTimeoutMs(provider),
     chatCompletionsPath: resolveProviderChatCompletionsPath({
@@ -684,12 +944,15 @@ export function resolveLocalProviderRuntime(
   if (provider.kind !== "local") {
     throw new Error(`provider ${resolvedProviderId} 不是 local provider`);
   }
+  const activeKey = resolvePrimaryProviderApiKey(provider);
 
   return {
     providerId: resolvedProviderId,
     protocol: provider.protocol,
     baseUrl: requireProviderString(provider.baseUrl, "baseUrl", resolvedProviderId),
-    apiKey: trimString(provider.apiKey),
+    apiKeys: provider.apiKeys ?? [],
+    activeApiKeyId: activeKey?.id,
+    apiKey: trimString(activeKey?.apiKey),
     model: resolveProviderFallbackModel(provider),
     visionModel: "auto",
     embeddingModel: "auto",

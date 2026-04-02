@@ -85,6 +85,46 @@ describe("tk0425: renderer-v2 thread update mainline", () => {
     expect(unsubscribed).toBe(true);
   });
 
+  it("clears pending before publishing refreshed thread state", async () => {
+    const order: string[] = [];
+    let handler: ((event: { workspacePath: string; threadId: string }) => Promise<void>) | undefined;
+
+    bindActiveThreadUpdates({
+      onThreadUpdate(callback) {
+        handler = callback as typeof handler;
+        return () => {};
+      },
+      async runCommand() {
+        order.push("runCommand");
+        return {
+          data: {
+            thread: {
+              messages: [{ assistant: "done" }],
+            },
+          },
+        };
+      },
+    }, {
+      getSelection() {
+        return {
+          workspace: "family",
+          workspacePath: "/tmp/family",
+          threadId: "thread-1",
+        };
+      },
+      clearPending() {
+        order.push("clearPending");
+      },
+      setThread() {
+        order.push("setThread");
+      },
+    });
+
+    await handler?.({ workspacePath: "/tmp/family", threadId: "thread-1" });
+
+    expect(order).toEqual(["runCommand", "clearPending", "setThread"]);
+  });
+
   it("ignores updates for non-active threads", async () => {
     const requests: Array<{ command: string; workspace?: string; threadId?: string }> = [];
     let handler: ((event: { workspacePath: string; threadId: string }) => Promise<void>) | undefined;

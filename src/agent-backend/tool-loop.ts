@@ -35,7 +35,10 @@ import {
 import {
     resolveAgentBackendRuntime,
     normalizeModelOverride,
+    resolveRuntimeApiKeySelection,
+    withRuntimeProviderFailover,
 } from "./config.js";
+import { executeWithCapabilityCandidates } from "../runtime/capability-preferences.js";
 import { runAgentChat } from "./chat.js";
 import { getConflictMode } from "../config/workspace.js";
 import {
@@ -758,20 +761,21 @@ async function requestOpenAiToolRound(params: {
     tools: readonly unknown[];
     toolChoice?: ToolChoice;
     timeoutMs: number;
-    apiKey?: string;
+    backendRuntime: AgentBackendRuntime;
 }): Promise<OpenAiToolRoundResponse> {
-    const round = await callChatCompletionsRaw({
-        baseUrl: params.baseUrl,
-        chatCompletionsPath: params.chatCompletionsPath,
-        model: params.model,
-        messages: params.messages,
-        tools: params.tools,
-        toolChoice: params.toolChoice ?? "auto",
-        temperature: 0,
-        maxTokens: MAIN_AGENT_MAX_TOKENS,
-        timeoutMs: params.timeoutMs,
-        apiKey: params.apiKey,
-    });
+    const round = await withRuntimeProviderFailover(params.backendRuntime, async ({ apiKey }) =>
+        await callChatCompletionsRaw({
+            baseUrl: params.baseUrl,
+            chatCompletionsPath: params.chatCompletionsPath,
+            model: params.model,
+            messages: params.messages,
+            tools: params.tools,
+            toolChoice: params.toolChoice ?? "auto",
+            temperature: 0,
+            maxTokens: MAIN_AGENT_MAX_TOKENS,
+            timeoutMs: params.timeoutMs,
+            apiKey,
+        }));
 
     const nextMessage = round.choices[0]?.message;
     return {
@@ -789,7 +793,7 @@ async function requestMiniMaxToolRound(params: {
     system?: string;
     tools: readonly unknown[];
     timeoutMs: number;
-    apiKey?: string;
+    backendRuntime: AgentBackendRuntime;
 }): Promise<{
     role: string;
     contentBlocks: MiniMaxAnthropicContentBlock[];
@@ -797,18 +801,19 @@ async function requestMiniMaxToolRound(params: {
     toolCalls: ToolCall[];
     stopReason: string | null;
 }> {
-    return await callMiniMaxAnthropicRaw({
-        baseUrl: params.baseUrl,
-        model: params.model,
-        messages: params.messages,
-        system: params.system,
-        tools: params.tools,
-        toolChoice: params.tools.length > 0 ? { type: "auto" } : undefined,
-        temperature: 0,
-        maxTokens: MAIN_AGENT_MAX_TOKENS,
-        timeoutMs: params.timeoutMs,
-        apiKey: params.apiKey,
-    });
+    return await withRuntimeProviderFailover(params.backendRuntime, async ({ apiKey }) =>
+        await callMiniMaxAnthropicRaw({
+            baseUrl: params.baseUrl,
+            model: params.model,
+            messages: params.messages,
+            system: params.system,
+            tools: params.tools,
+            toolChoice: params.tools.length > 0 ? { type: "auto" } : undefined,
+            temperature: 0,
+            maxTokens: MAIN_AGENT_MAX_TOKENS,
+            timeoutMs: params.timeoutMs,
+            apiKey,
+        }));
 }
 
 function getToolNameFromDef(tool: unknown): string | undefined {
@@ -826,6 +831,14 @@ function getToolNameFromDef(tool: unknown): string | undefined {
 
 function isAbortError(error: unknown): boolean {
     return error instanceof Error && error.name === "AbortError";
+}
+
+function buildProviderStatusError(message: string, statusCode?: number): Error {
+    const error = new Error(message) as Error & { statusCode?: number };
+    if (typeof statusCode === "number") {
+        error.statusCode = statusCode;
+    }
+    return error;
 }
 
 async function fetchTextWithTimeout(params: {
@@ -864,7 +877,7 @@ async function fetchTextWithTimeout(params: {
     clearTimeout(timeoutId);
     const rawText = await resp.text();
     if (!resp.ok) {
-        throw new Error(`API 错误 (${resp.status})：${rawText.slice(0, 200)}`);
+        throw buildProviderStatusError(`API 错误 (${resp.status})：${rawText.slice(0, 200)}`, resp.status);
     }
     return rawText;
 }
@@ -1584,9 +1597,9 @@ async function callMiniMaxAnthropicRaw(params: {
 
 async function runMiniMaxAnthropicToolLoop(params: {
     options: AgentToolLoopOptions;
+    backendRuntime: AgentBackendRuntime;
     baseUrl: string;
     model: string;
-    apiKey?: string;
     timeoutMs: number;
     root: string;
     route: "tool" | "complex-tool";
@@ -1610,13 +1623,13 @@ async function runMiniMaxAnthropicToolLoop(params: {
     const anthropicContext = splitSystemFromMessages(params.baseMessages);
     let conversationMessages = anthropicContext.messages;
     let response = await requestMiniMaxToolRound({
+        backendRuntime: params.backendRuntime,
         baseUrl: params.baseUrl,
         model: params.model,
         messages: conversationMessages,
         system: anthropicContext.system,
         tools: params.activeToolSchemas,
         timeoutMs: params.timeoutMs,
-        apiKey: params.apiKey,
     });
 
     let toolCalls = response.toolCalls;
@@ -1686,13 +1699,13 @@ async function runMiniMaxAnthropicToolLoop(params: {
                 ];
 
                 currentResponse = await requestMiniMaxToolRound({
+                    backendRuntime: params.backendRuntime,
                     baseUrl: params.baseUrl,
                     model: params.model,
                     messages: conversationMessages,
                     system: anthropicContext.system,
                     tools: params.activeToolSchemas,
                     timeoutMs: params.timeoutMs,
-                    apiKey: params.apiKey,
                 });
 
                 currentToolCalls = currentResponse.toolCalls;
@@ -1750,9 +1763,22 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
         }
     }
 
+    const modelOverride = normalizeModelOverride(options.model);
+    if (!options.backendRuntime && !modelOverride) {
+        return await executeWithCapabilityCandidates({
+            capabilityId: "brain",
+            run: async (candidate) =>
+                await runAgentToolLoop({
+                    ...options,
+                    model: candidate.modelId,
+                    backendRuntime: resolveAgentBackendRuntime(candidate.providerId),
+                }),
+        });
+    }
+
     const backendRuntime = options.backendRuntime || resolveAgentBackendRuntime();
     const baseUrl = normalizeBaseUrl(options.baseUrl || backendRuntime.baseUrl);
-    const modelOverride = normalizeModelOverride(options.model);
+    const activeApiKey = resolveRuntimeApiKeySelection(backendRuntime).apiKey;
     const backendDefaultModel = normalizeModelOverride(backendRuntime.model);
     const model = modelOverride
         ?? backendDefaultModel
@@ -1760,7 +1786,7 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
             ? await resolveLocalToolLoopModelId({
                 baseUrl,
                 configuredModel: backendRuntime.model,
-                apiKey: backendRuntime.apiKey,
+                apiKey: activeApiKey,
                 timeoutMs: backendRuntime.timeoutMs,
                 nativeApiEnabled: backendRuntime.nativeApiEnabled,
                 modelsListPath: backendRuntime.modelsListPath,
@@ -1847,9 +1873,9 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
     if (backendRuntime.id === "minimax") {
         return await runMiniMaxAnthropicToolLoop({
             options,
+            backendRuntime,
             baseUrl,
             model: usedModel,
-            apiKey: backendRuntime.apiKey,
             timeoutMs,
             root,
             route,
@@ -1867,6 +1893,7 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
 
     // 第一次请求
     const firstRound = await requestOpenAiToolRound({
+        backendRuntime,
         baseUrl,
         chatCompletionsPath: backendRuntime.chatCompletionsPath,
         model: usedModel,
@@ -1874,7 +1901,6 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
         tools: activeToolSchemas,
         toolChoice: preferredToolChoice,
         timeoutMs,
-        apiKey: backendRuntime.apiKey,
     });
 
     const executedToolCalls: ExecutedToolCall[] = [];
@@ -1951,6 +1977,7 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
                 ];
 
                 const nextRound = await requestOpenAiToolRound({
+                    backendRuntime,
                     baseUrl,
                     chatCompletionsPath: backendRuntime.chatCompletionsPath,
                     model: usedModel,
@@ -1958,7 +1985,6 @@ export async function runAgentToolLoop(options: AgentToolLoopOptions): Promise<A
                     tools: activeToolSchemas,
                     toolChoice: preferredToolChoice,
                     timeoutMs,
-                    apiKey: backendRuntime.apiKey,
                 });
 
                 currentAssistantRole = nextRound.assistantRole;

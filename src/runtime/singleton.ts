@@ -23,6 +23,16 @@ export function getPidFilePath(name: string): string {
   return path.join(getConfigDir(), "run", `${name}.pid`);
 }
 
+export interface DaemonReadyState {
+  pid: number;
+  readyAt: string;
+  transports: string[];
+}
+
+export function getDaemonReadyFilePath(): string {
+  return path.join(getConfigDir(), "run", "msgcode.ready.json");
+}
+
 function isPidAlive(pid: number): boolean {
   if (!Number.isFinite(pid) || pid <= 1) return false;
   try {
@@ -59,6 +69,44 @@ export async function signalSingletonProcess(
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function writeDaemonReadyState(state: DaemonReadyState): Promise<void> {
+  const filePath = getDaemonReadyFilePath();
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, `${JSON.stringify(state, null, 2)}\n`, "utf-8");
+}
+
+export async function readDaemonReadyState(): Promise<DaemonReadyState | null> {
+  const filePath = getDaemonReadyFilePath();
+
+  try {
+    const content = await fs.readFile(filePath, "utf-8");
+    const parsed = JSON.parse(content) as Partial<DaemonReadyState>;
+    const pid = Number(parsed?.pid);
+    if (!Number.isFinite(pid) || pid <= 1 || !isPidAlive(pid)) {
+      return null;
+    }
+
+    return {
+      pid,
+      readyAt: typeof parsed?.readyAt === "string" ? parsed.readyAt : "",
+      transports: Array.isArray(parsed?.transports)
+        ? parsed.transports.map((item) => String(item).trim()).filter(Boolean)
+        : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function clearDaemonReadyState(): Promise<void> {
+  const filePath = getDaemonReadyFilePath();
+  try {
+    await fs.unlink(filePath);
+  } catch {
+    // ignore
   }
 }
 

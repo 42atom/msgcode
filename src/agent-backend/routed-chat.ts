@@ -25,6 +25,7 @@ import {
     resolveAgentBackendRuntime,
     normalizeModelOverride,
 } from "./config.js";
+import { resolveCapabilityPreferenceCandidate } from "../runtime/capability-preferences.js";
 import { selectModelByDegrade, getDegradeState } from "../slo-degrade.js";
 import { runAgentToolLoop } from "./tool-loop.js";
 
@@ -44,7 +45,9 @@ function buildMessageToolLoopStopText(params: {
 
 export async function runAgentRoutedChat(options: AgentRoutedChatOptions): Promise<AgentRoutedChatResult> {
     const traceId = options.traceId ?? crypto.randomUUID().slice(0, 8);
-    const backendRuntime = resolveAgentBackendRuntime(options.agentProvider);
+    let backendRuntime = options.agentProvider
+        ? resolveAgentBackendRuntime(options.agentProvider)
+        : undefined;
 
     const degradeState = getDegradeState();
     const isDegrading = degradeState.level !== "LEVEL_0";
@@ -54,7 +57,7 @@ export async function runAgentRoutedChat(options: AgentRoutedChatOptions): Promi
     let responderModel: string | undefined;
     let modelBindingMode: "backend-single-source" | "workspace-dual-model" = "workspace-dual-model";
 
-    const backendPinnedModel = normalizeModelOverride(backendRuntime.model);
+    const backendPinnedModel = normalizeModelOverride(backendRuntime?.model);
     if (backendPinnedModel) {
         executorModel = backendPinnedModel;
         responderModel = backendPinnedModel;
@@ -70,6 +73,16 @@ export async function runAgentRoutedChat(options: AgentRoutedChatOptions): Promi
             // 读取失败，使用 undefined
         }
     }
+
+    if (!backendPinnedModel && !executorModel && !responderModel && !options.agentProvider) {
+        const candidate = resolveCapabilityPreferenceCandidate("brain");
+        backendRuntime = resolveAgentBackendRuntime(candidate.providerId);
+        executorModel = candidate.modelId;
+        responderModel = candidate.modelId;
+        modelBindingMode = "backend-single-source";
+    }
+
+    backendRuntime = backendRuntime ?? resolveAgentBackendRuntime(options.agentProvider);
 
     let selectedLevel = degradeState.level;
     let selectedModel = executorModel;

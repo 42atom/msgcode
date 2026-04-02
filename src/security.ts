@@ -5,7 +5,7 @@
  */
 
 import type { InboundMessage } from "./channels/types.js";
-import { config, isWhitelisted } from "./config.js";
+import { config, isPrimaryOwnerForChannel, isWhitelisted, type PrimaryOwnerChannel } from "./config.js";
 import { isGroupChatId } from "./channels/chat-id.js";
 import { isFeishuChatGuid } from "./feishu/transport.js";
 
@@ -46,8 +46,32 @@ function isOwnerIdentifier(identifier: string): boolean {
     return false;
 }
 
+function resolvePrimaryOwnerChannel(message: InboundMessage): PrimaryOwnerChannel | "unknown" {
+    const transport = message.transport?.trim() || "";
+    if (transport === "imessage" || transport === "feishu" || transport === "telegram" || transport === "discord") {
+        return transport;
+    }
+    if (isFeishuChatGuid(message.chatId)) {
+        return "feishu";
+    }
+    return "unknown";
+}
+
+function isPrimaryOwnerMessage(message: InboundMessage): boolean {
+    const sender = (message.sender || message.handle || "").trim();
+    if (!sender) {
+        return false;
+    }
+    const channel = resolvePrimaryOwnerChannel(message);
+    return isPrimaryOwnerForChannel(channel, sender);
+}
+
 export function isOwnerMessage(message: InboundMessage): boolean {
     if (message.isFromMe) {
+        return true;
+    }
+
+    if (isPrimaryOwnerMessage(message)) {
         return true;
     }
 
@@ -64,19 +88,21 @@ export function checkWhitelist(message: InboundMessage): SecurityCheck {
         return { allowed: true, sender: "me" };
     }
 
+    const sender = message.sender || message.handle || "unknown";
+    if (isOwnerMessage(message)) {
+        return { allowed: true, sender };
+    }
+
     // Feishu 冒烟期：显式开关允许绕过白名单（默认关闭）
     // 目的：飞书 sender 标识不是 phone/email，MVP 先跑通闭环，后续再收口鉴权。
     if (isFeishuChatGuid(message.chatId) && config.feishu?.allowAll) {
         return { allowed: true, sender: message.sender || message.handle || "feishu-user" };
     }
 
-    // 使用 message.sender 或 message.handle 作为发送者标识（电话/邮箱）
-    const sender = message.sender || message.handle || "unknown";
-
     // 群聊收口：仅允许 owner 触发（不降低 sandbox 权限，只收口信任边界）
     const isGroup = message.isGroup ?? isGroupChatId(message.chatId);
     if (config.ownerOnlyInGroup && isGroup) {
-        if (!isOwnerIdentifier(sender)) {
+        if (!isOwnerMessage(message)) {
             return {
                 allowed: false,
                 reason: `群聊仅允许 owner 触发: ${sender}`,

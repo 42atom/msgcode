@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { runAgentChat } from "../src/agent-backend/chat.js";
+import { runAgentToolLoop } from "../src/agent-backend/tool-loop.js";
 import {
   AGENT_BACKEND_DEFAULT_CHAT_MODEL,
   LMSTUDIO_DEFAULT_CHAT_MODEL,
@@ -113,6 +114,116 @@ describe("P5.7-R6b: 默认模型优先级", () => {
 
     expect(answer).toContain("默认模型命中");
     expect(chatBody.model).toBe(AGENT_BACKEND_DEFAULT_CHAT_MODEL);
+  });
+
+  it("文本模型显式为 auto 时，应继续解析到真实已加载模型", async () => {
+    const backendRuntime: AgentBackendRuntime = {
+      id: "local-openai",
+      baseUrl: "http://127.0.0.1:12434",
+      model: "auto",
+      timeoutMs: 10_000,
+      nativeApiEnabled: true,
+      localBackendId: "lmstudio",
+      supportsModelLifecycle: true,
+      modelsListPath: "/api/v1/models",
+    };
+    let chatBody: Record<string, unknown> = {};
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/models")) {
+        return new Response(JSON.stringify({
+          models: [
+            {
+              type: "llm",
+              key: AGENT_BACKEND_DEFAULT_CHAT_MODEL,
+              loaded_instances: [{ id: "loaded" }],
+            },
+          ],
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      chatBody = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      return new Response(JSON.stringify({
+        output: [{ type: "message", content: [{ type: "text", text: "auto 已命中真实模型" }] }],
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const answer = await runAgentChat({
+      prompt: "直接回答",
+      backendRuntime,
+    });
+
+    expect(answer).toContain("auto 已命中真实模型");
+    expect(chatBody.model).toBe(AGENT_BACKEND_DEFAULT_CHAT_MODEL);
+  });
+
+  it("tool-loop 在模型未加载但 catalog 可发现时，应优先稳定默认模型", async () => {
+    const backendRuntime: AgentBackendRuntime = {
+      id: "local-openai",
+      baseUrl: "http://127.0.0.1:12435",
+      model: "auto",
+      timeoutMs: 10_000,
+      nativeApiEnabled: true,
+      localBackendId: "lmstudio",
+      supportsModelLifecycle: true,
+      modelsListPath: "/api/v1/models",
+    };
+    let requestBody: Record<string, unknown> = {};
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/v1/models")) {
+        return new Response(JSON.stringify({
+          models: [
+            {
+              type: "llm",
+              key: "qwen3.5-27b-claude-4.6-opus-distilled-mlx",
+              loaded_instances: [],
+            },
+            {
+              type: "llm",
+              key: AGENT_BACKEND_DEFAULT_CHAT_MODEL,
+              loaded_instances: [],
+            },
+          ],
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+
+      requestBody = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      return new Response(JSON.stringify({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: "tool-loop 已命中 catalog 模型",
+            },
+            finish_reason: "stop",
+          },
+        ],
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const result = await runAgentToolLoop({
+      prompt: "直接回答",
+      backendRuntime,
+      tools: [],
+    });
+
+    expect(result.answer).toContain("tool-loop 已命中 catalog 模型");
+    expect(requestBody.model).toBe(AGENT_BACKEND_DEFAULT_CHAT_MODEL);
   });
 
   it("runAgentChat 直答时应返回模型原始输出，不再清理 <think> 标签", async () => {

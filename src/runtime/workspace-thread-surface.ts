@@ -292,7 +292,7 @@ async function readCurrentThread(filePath: string, warnings: Diagnostic[]): Prom
       title: deriveThreadTitle(frontMatter, filePath),
       source,
       writable: deriveThreadWritable(frontMatter, source),
-      lastTurnAt: messages[0]?.at ?? createdAt,
+      lastTurnAt: messages[messages.length - 1]?.at ?? createdAt,
       messages,
     };
   } catch (error) {
@@ -330,7 +330,7 @@ function parseThreadMessages(body: string): WorkspaceThreadMessage[] {
     messages.push({ turn, at, user, assistant });
   }
 
-  return messages.sort((a, b) => b.at.localeCompare(a.at));
+  return messages.sort((a, b) => a.at.localeCompare(b.at));
 }
 
 function deriveThreadTitle(frontMatter: Record<string, string>, filePath: string): string {

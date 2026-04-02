@@ -8,6 +8,14 @@ import {
   sendThreadInput,
   setThreadInputDispatcherForTest,
 } from "../src/runtime/thread-input.js";
+import {
+  buildDefaultAgentDefaultsConfig,
+  buildDefaultProvidersConfig,
+  buildDefaultRuntimeGlobalConfig,
+  writeAgentDefaultsConfig,
+  writeProvidersConfig,
+  writeRuntimeGlobalConfig,
+} from "../src/config/user-config.js";
 import { appendAssistantTurn, resetThread } from "../src/runtime/thread-store.js";
 import { readWorkspaceThreadDetailSurface } from "../src/runtime/workspace-thread-surface.js";
 
@@ -61,14 +69,26 @@ async function makeTempWorkspace(): Promise<string> {
   return workspacePath;
 }
 
+async function makeTempUserConfigDir(): Promise<string> {
+  return fs.mkdtemp(path.join(os.tmpdir(), "msgcode-send-thread-config-"));
+}
+
 describe("sendThreadInput contract", () => {
   const workspaces: string[] = [];
+  const configDirs: string[] = [];
+  const originalConfigDir = process.env.MSGCODE_CONFIG_DIR;
 
   afterEach(async () => {
     setThreadInputDispatcherForTest(null);
     await resetThread("web:family-main");
     await resetThread("feishu:oc_family");
     await Promise.all(workspaces.splice(0).map((workspacePath) => fs.rm(path.dirname(workspacePath), { recursive: true, force: true })));
+    await Promise.all(configDirs.splice(0).map((configDir) => fs.rm(configDir, { recursive: true, force: true })));
+    if (typeof originalConfigDir === "undefined") {
+      delete process.env.MSGCODE_CONFIG_DIR;
+    } else {
+      process.env.MSGCODE_CONFIG_DIR = originalConfigDir;
+    }
   });
 
   it("resolves a writable web thread target", async () => {
@@ -140,8 +160,9 @@ describe("sendThreadInput contract", () => {
     const detail = await readWorkspaceThreadDetailSurface(workspacePath, "thread-web");
     expect(detail.found).toBe(true);
     expect(detail.readable).toBe(true);
-    expect(detail.data.thread?.messages[0]?.user).toBe("桌面端先把我的输入落下来");
-    expect(detail.data.thread?.messages[0]?.assistant).toBe("");
+    const latestMessage = detail.data.thread?.messages.at(-1);
+    expect(latestMessage?.user).toBe("桌面端先把我的输入落下来");
+    expect(latestMessage?.assistant).toBe("");
 
     releaseDispatcher?.();
   });
@@ -177,5 +198,70 @@ describe("sendThreadInput contract", () => {
 
     expect(matchingUsers).toHaveLength(1);
     expect(matchingAssistants).toHaveLength(1);
+  });
+
+  it("desktop local thread input should use direct chat without sending tools[]", async () => {
+    const workspacePath = await makeTempWorkspace();
+    workspaces.push(workspacePath);
+
+    const configDir = await makeTempUserConfigDir();
+    configDirs.push(configDir);
+    process.env.MSGCODE_CONFIG_DIR = configDir;
+
+    const providers = buildDefaultProvidersConfig();
+    providers.providers.lmstudio.enabled = true;
+    providers.providers.lmstudio.fallbackTextModel = "glm-4.7-flash-mlx";
+    await writeProvidersConfig(providers);
+
+    const agentDefaults = buildDefaultAgentDefaultsConfig();
+    agentDefaults.activeLane = "local";
+    agentDefaults.defaults.local.provider = "lmstudio";
+    await writeAgentDefaultsConfig(agentDefaults);
+    await writeRuntimeGlobalConfig(buildDefaultRuntimeGlobalConfig());
+
+    const originalFetch = globalThis.fetch;
+    let capturedBody: Record<string, unknown> = {};
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedBody = typeof init?.body === "string" ? JSON.parse(init.body) : {};
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            role: "assistant",
+            content: "桌面本地直聊已回应",
+          },
+        }],
+      }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      await sendThreadInput({
+        workspacePath,
+        threadId: "thread-web",
+        text: "桌面直聊 ping",
+      });
+
+      await runThreadInputProcess({
+        workspacePath,
+        threadId: "thread-web",
+        text: "桌面直聊 ping",
+      });
+
+      const detail = await readWorkspaceThreadDetailSurface(workspacePath, "thread-web");
+      const messages = detail.data.thread?.messages ?? [];
+      const latestMessage = messages.at(-1);
+      const systemMessage = Array.isArray(capturedBody.messages)
+        ? (capturedBody.messages as Array<Record<string, unknown>>).find((message) => message.role === "system")
+        : undefined;
+
+      expect(capturedBody).not.toHaveProperty("tools");
+      expect(String(systemMessage?.content || "")).toContain("当前处于桌面直聊模式");
+      expect(String(systemMessage?.content || "")).toContain("不能假装已经调用工具");
+      expect(latestMessage?.assistant).toBe("桌面本地直聊已回应");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

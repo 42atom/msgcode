@@ -50,10 +50,36 @@ describe("tk0437: renderer-v2 settings provider catalog and model boundary", () 
     expect(Object.keys(data.providers.data.providers)).toEqual(["minimax", "lmstudio"]);
     expect(data.providerCatalog.data.some((entry) => entry.id === "openai")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "kimi")).toBe(true);
+    expect(data.providerCatalog.data.some((entry) => entry.id === "minimax")).toBe(true);
+    expect(data.providerCatalog.data.some((entry) => entry.id === "minimax-api")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "fireworks")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "zhipu-coding")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "z-ai-coding")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "custom-api")).toBe(true);
+  });
+
+  it("MiniMax Token Plan 与按量 API 模板应预填不同 endpoint 与默认模型", async () => {
+    const defaults = buildDefaultProvidersConfig();
+
+    expect(defaults.providers.minimax.baseUrl).toBe("https://api.minimaxi.com/anthropic");
+    expect(defaults.providers.minimax.fallbackTextModel).toBe("MiniMax-M2.7");
+    expect(resolveProviderChatCompletionsPath({
+      kind: "api",
+      protocol: "anthropic-compatible",
+      baseUrl: defaults.providers.minimax.baseUrl,
+    })).toBe("/v1/messages");
+
+    expect(resolveProviderModelsListPath({
+      providerId: "minimax-api",
+      kind: "api",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.minimaxi.com",
+    })).toBe("/v1/models");
+    expect(resolveProviderChatCompletionsPath({
+      kind: "api",
+      protocol: "openai-compatible",
+      baseUrl: "https://api.minimaxi.com",
+    })).toBe("/v1/chat/completions");
   });
 
   it("provider fallback text model 只从 providers.json 读取", async () => {
@@ -72,7 +98,14 @@ describe("tk0437: renderer-v2 settings provider catalog and model boundary", () 
           kind: "api",
           protocol: "openai-compatible",
           baseUrl: "https://openai.example",
-          apiKey: "json-openai-key",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "json-openai-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
           fallbackTextModel: "gpt-4.1-mini",
           models: {},
@@ -115,7 +148,14 @@ describe("tk0437: renderer-v2 settings provider catalog and model boundary", () 
           kind: "api",
           protocol: "openai-compatible",
           baseUrl: "https://custom-api.example/v1",
-          apiKey: "custom-api-key",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "custom-api-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
           fallbackTextModel: "custom-api-model",
           models: {},
@@ -140,6 +180,7 @@ describe("tk0437: renderer-v2 settings provider catalog and model boundary", () 
     expect(runtime.providerId).toBe("custom-api-1");
     expect(runtime.baseUrl).toBe("https://custom-api.example/v1");
     expect(runtime.apiKey).toBe("custom-api-key");
+    expect(runtime.activeApiKeyId).toBe("key-primary");
     expect(runtime.model).toBe("custom-api-model");
   });
 
@@ -160,7 +201,14 @@ describe("tk0437: renderer-v2 settings provider catalog and model boundary", () 
           kind: "local",
           protocol: "openai-compatible",
           baseUrl: "http://127.0.0.1:2233",
-          apiKey: "custom-local-key",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "custom-local-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
           fallbackTextModel: "custom-local-model",
           models: {},
@@ -258,7 +306,14 @@ describe("tk0437: renderer-v2 settings provider catalog and model boundary", () 
           kind: "api",
           protocol: "openai-compatible",
           baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-          apiKey: "zhipu-key",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "zhipu-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
           fallbackTextModel: "glm-4.6",
           models: {
@@ -279,6 +334,18 @@ describe("tk0437: renderer-v2 settings provider catalog and model boundary", () 
         ...buildDefaultAgentDefaultsConfig().defaults,
         api: {
           provider: "zhipu",
+        },
+      },
+      capabilities: {
+        ...buildDefaultAgentDefaultsConfig().capabilities,
+        brain: {
+          candidates: [
+            {
+              providerId: "zhipu",
+              modelId: "glm-4.6",
+              enabled: true,
+            },
+          ],
         },
       },
     });

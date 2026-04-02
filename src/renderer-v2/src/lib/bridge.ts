@@ -5,7 +5,14 @@ import type {
   CreateThreadRequest,
   CreateWorkspaceRequest,
   OpenSettingsWindowRequest,
+  PatchSettingsCapabilityPreferencesRequest,
+  PatchSettingsIdentityRequest,
+  PatchSettingsChannelsFeishuBindingRequest,
+  PatchSettingsChannelsFeishuRequest,
+  ProbeSettingsProviderRequest,
   PatchGlobalSettingsRequest,
+  PatchSettingsProvidersRequest,
+  PatchWorkspaceCapabilityRequest,
   PatchWorkspaceSettingsRequest,
   ReadWorkspaceSettingsRequest,
   ThreadSurfaceBridge,
@@ -57,6 +64,30 @@ export const bridge = {
     return await window.msgcodeThreadSurface.patchGlobalSettings(request) as T;
   },
 
+  async patchSettingsProviders<T = unknown>(request: PatchSettingsProvidersRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchSettingsProviders(request) as T;
+  },
+
+  async probeSettingsProvider<T = unknown>(request: ProbeSettingsProviderRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.probeSettingsProvider(request) as T;
+  },
+
+  async patchSettingsChannelsFeishu<T = unknown>(request: PatchSettingsChannelsFeishuRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchSettingsChannelsFeishu(request) as T;
+  },
+
+  async patchSettingsIdentity<T = unknown>(request: PatchSettingsIdentityRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchSettingsIdentity(request) as T;
+  },
+
+  async patchSettingsCapabilityPreferences<T = unknown>(request: PatchSettingsCapabilityPreferencesRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchSettingsCapabilityPreferences(request) as T;
+  },
+
+  async patchSettingsChannelsFeishuBinding<T = unknown>(request: PatchSettingsChannelsFeishuBindingRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchSettingsChannelsFeishuBinding(request) as T;
+  },
+
   async readWorkspaceSettings<T = unknown>(request: ReadWorkspaceSettingsRequest = {}): Promise<T> {
     return await window.msgcodeThreadSurface.readWorkspaceSettings(request) as T;
   },
@@ -65,9 +96,23 @@ export const bridge = {
     return await window.msgcodeThreadSurface.patchWorkspaceSettings(request) as T;
   },
 
+  async patchWorkspaceCapability<T = unknown>(request: PatchWorkspaceCapabilityRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchWorkspaceCapability(request) as T;
+  },
+
   onThreadUpdate(callback: (event: ThreadUpdateEvent) => void): () => void {
     return window.msgcodeThreadSurface.onThreadUpdate(callback);
   }
 };
 
-export type { PatchGlobalSettingsRequest, PatchWorkspaceSettingsRequest };
+export type {
+  PatchGlobalSettingsRequest,
+  PatchSettingsChannelsFeishuBindingRequest,
+  PatchSettingsCapabilityPreferencesRequest,
+  PatchSettingsChannelsFeishuRequest,
+  PatchSettingsIdentityRequest,
+  ProbeSettingsProviderRequest,
+  PatchSettingsProvidersRequest,
+  PatchWorkspaceCapabilityRequest,
+  PatchWorkspaceSettingsRequest,
+};

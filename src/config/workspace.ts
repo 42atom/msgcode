@@ -90,7 +90,7 @@ export interface WorkspaceConfig {
 
   /**
    * local 分支当前绑定的 provider id
-   * 第一版只记录 provider registry 的选择结果，不替代现有 runtime lane 判定
+   * 第一版只记录 provider 选择结果，不替代现有 runtime lane 判定
    */
   "provider.local"?: string;
 

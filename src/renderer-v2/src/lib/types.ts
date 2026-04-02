@@ -48,10 +48,257 @@ export interface RendererSettingsFile {
   data?: RendererSettingsData;
 }
 
+export interface RendererProviderRecord {
+  id?: string;
+  kind?: "api" | "local";
+  name?: string;
+  protocol?: "openai-compatible" | "anthropic-compatible";
+  baseUrl?: string;
+  apiKeys?: RendererProviderKeyRecord[];
+  enabled?: boolean;
+  fallbackTextModel?: string;
+  models?: Record<string, RendererProviderModelRecord>;
+}
+
+export interface RendererProviderKeyRecord {
+  id?: string;
+  label?: string;
+  apiKey?: string;
+  enabled?: boolean;
+}
+
+export interface RendererProviderModelRecord {
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  discovered?: boolean;
+}
+
+export interface RendererProviderCatalogEntry {
+  id?: string;
+  name?: string;
+  kind?: "api" | "local";
+  protocol?: "openai-compatible" | "anthropic-compatible";
+  baseUrl?: string;
+  builtin?: boolean;
+  custom?: boolean;
+  icon?: string;
+}
+
+export interface RendererProviderCatalogFile {
+  path?: string;
+  exists?: boolean;
+  source?: string;
+  data?: RendererProviderCatalogEntry[];
+}
+
+export interface RendererProvidersData {
+  version?: number;
+  updatedAtMs?: number;
+  providers?: Record<string, RendererProviderRecord>;
+}
+
+export interface RendererProvidersFile {
+  path?: string;
+  exists?: boolean;
+  source?: string;
+  data?: RendererProvidersData;
+}
+
+export interface RendererAgentDefaultsData {
+  version?: number;
+  updatedAtMs?: number;
+  activeLane?: "api" | "local" | "tmux";
+  defaults?: {
+    api?: {
+      provider?: string;
+      slots?: {
+        text?: {
+          model?: string;
+        };
+      };
+    };
+    local?: {
+      provider?: string;
+      slots?: {
+        text?: {
+          model?: string;
+        };
+        vision?: {
+          model?: string;
+        };
+        embedding?: {
+          model?: string;
+        };
+      };
+    };
+    tmux?: {
+      client?: string;
+    };
+  };
+  capabilities?: {
+    brain?: {
+      candidates?: Array<{
+        providerId?: string;
+        modelId?: string;
+        enabled?: boolean;
+      }>;
+    };
+    vision?: {
+      candidates?: Array<{
+        providerId?: string;
+        modelId?: string;
+        enabled?: boolean;
+      }>;
+    };
+    tts?: {
+      candidates?: Array<{
+        providerId?: string;
+        modelId?: string;
+        enabled?: boolean;
+      }>;
+    };
+    asr?: {
+      candidates?: Array<{
+        providerId?: string;
+        modelId?: string;
+        enabled?: boolean;
+      }>;
+    };
+  };
+}
+
+export interface RendererAgentDefaultsFile {
+  path?: string;
+  exists?: boolean;
+  source?: string;
+  data?: RendererAgentDefaultsData;
+}
+
 export interface SettingsEnvelope {
   data?: {
     configDir?: string;
     settings?: RendererSettingsFile;
+    providerCatalog?: RendererProviderCatalogFile;
+    providers?: RendererProvidersFile;
+    agentDefaults?: RendererAgentDefaultsFile;
+  };
+  warnings?: DiagnosticLike[];
+}
+
+export interface RendererRuntimeGlobalData {
+  version?: number;
+  updatedAtMs?: number;
+  transports?: {
+    enabled?: string[];
+    feishu?: {
+      appId?: string;
+      appSecret?: string;
+      encryptKey?: string;
+      allowAll?: boolean;
+    };
+  };
+  security?: {
+    whitelist?: {
+      phones?: string[];
+      emails?: string[];
+    };
+    owner?: {
+      onlyInGroup?: boolean;
+      identifiers?: string[];
+      primaryIds?: {
+        imessage?: string[];
+        feishu?: string[];
+        telegram?: string[];
+        discord?: string[];
+      };
+    };
+  };
+}
+
+export interface RendererRuntimeGlobalFile {
+  path?: string;
+  exists?: boolean;
+  source?: string;
+  data?: RendererRuntimeGlobalData;
+}
+
+export interface RendererOwnerIdentityData {
+  identifiers?: string[];
+  primaryIds?: {
+    imessage?: string[];
+    feishu?: string[];
+    telegram?: string[];
+    discord?: string[];
+  };
+}
+
+export interface RendererRouteEntry {
+  chatGuid?: string;
+  chatId?: string;
+  workspacePath?: string;
+  workspaceUid?: string;
+  label?: string;
+  botType?: string;
+  modelClient?: string;
+  status?: "active" | "archived" | "paused";
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RendererRoutesData {
+  version?: number;
+  routes?: Record<string, RendererRouteEntry>;
+}
+
+export interface RendererRoutesFile {
+  path?: string;
+  exists?: boolean;
+  source?: string;
+  data?: RendererRoutesData;
+}
+
+export interface RendererChannelWorkspaceOption {
+  label?: string;
+  path?: string;
+}
+
+export interface RendererFeishuBindingRecord {
+  chatGuid?: string;
+  chatId?: string;
+  workspacePath?: string;
+  workspaceLabel?: string;
+  status?: "active" | "archived" | "paused";
+  botType?: string;
+  modelClient?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SettingsChannelsEnvelope {
+  data?: {
+    configDir?: string;
+    runtimeGlobal?: RendererRuntimeGlobalFile;
+    routes?: RendererRoutesFile;
+    workspaces?: RendererChannelWorkspaceOption[];
+    feishu?: {
+      enabled?: boolean;
+      appId?: string;
+      appSecret?: string;
+      encryptKey?: string;
+      allowAll?: boolean;
+      status?: "ready" | "incomplete" | "disabled";
+      bindings?: RendererFeishuBindingRecord[];
+    };
+  };
+  warnings?: DiagnosticLike[];
+}
+
+export interface SettingsIdentityEnvelope {
+  data?: {
+    configDir?: string;
+    runtimeGlobal?: RendererRuntimeGlobalFile;
+    owner?: RendererOwnerIdentityData;
   };
   warnings?: DiagnosticLike[];
 }
@@ -102,6 +349,43 @@ export interface WorkspaceTreeEnvelope {
   data?: {
     workspaceRoot?: string;
     workspaces?: WorkspaceTreeItem[];
+  };
+  warnings?: DiagnosticLike[];
+}
+
+export interface RendererWorkspaceIdentityRecord {
+  sourcePath?: string;
+  channel?: string;
+  chatId?: string;
+  senderId?: string;
+  alias?: string;
+  role?: string;
+  notes?: string;
+  firstSeenAt?: string;
+  lastSeenAt?: string;
+}
+
+export interface RendererWorkspacePendingPerson {
+  channel?: string;
+  chatId?: string;
+  senderId?: string;
+  username?: string;
+  displayName?: string;
+  seenAt?: string;
+  sourcePath?: string;
+}
+
+export interface WorkspacePeopleEnvelope {
+  data?: {
+    workspacePath?: string;
+    sourceDir?: string;
+    pendingPath?: string;
+    counts?: {
+      people?: number;
+      pending?: number;
+    };
+    people?: RendererWorkspaceIdentityRecord[];
+    pending?: RendererWorkspacePendingPerson[];
   };
   warnings?: DiagnosticLike[];
 }

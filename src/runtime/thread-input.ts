@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { stableGroupNameForChatId } from "../channels/chat-id.js";
 import type { InboundMessage } from "../channels/types.js";
-import { getHandler, type HandleResult } from "../handlers.js";
+import type { HandleResult } from "../handlers.js";
 import { logger } from "../logger/index.js";
 import type { Diagnostic } from "../memory/types.js";
 import { appendWindow } from "../session-window.js";
@@ -60,6 +60,7 @@ const DEFAULT_RUNTIME_META: RuntimeMeta = {
 
 function buildDefaultThreadInputDispatcher(): ThreadInputDispatcher {
   return async (params) => {
+    const { getHandler } = await import("../handlers.js");
     return getHandler("agent-backend").handle(params.text, {
       botType: "agent-backend",
       chatId: params.target.chatId,

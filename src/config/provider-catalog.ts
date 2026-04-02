@@ -39,10 +39,20 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
   },
   {
     id: "minimax",
-    name: "MiniMax",
+    name: "MiniMax Token Plan",
     kind: "api",
     protocol: "anthropic-compatible",
-    baseUrl: "https://api.minimax.io/anthropic",
+    baseUrl: "https://api.minimaxi.com/anthropic",
+    builtin: true,
+    custom: false,
+    icon: "brain-line",
+  },
+  {
+    id: "minimax-api",
+    name: "MiniMax API Key",
+    kind: "api",
+    protocol: "openai-compatible",
+    baseUrl: "https://api.minimaxi.com",
     builtin: true,
     custom: false,
     icon: "brain-line",
@@ -221,7 +231,8 @@ export const PROVIDER_CATALOG: ProviderCatalogEntry[] = [
 
 const DEFAULT_PROVIDER_FALLBACKS: Record<string, string> = {
   openai: "gpt-5.4",
-  minimax: "MiniMax-M1",
+  minimax: "MiniMax-M2.7",
+  "minimax-api": "MiniMax-M2.7",
   deepseek: "deepseek-chat",
   lmstudio: "auto",
   omlx: "auto",

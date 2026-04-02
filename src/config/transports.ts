@@ -5,7 +5,7 @@ export type RuntimeTransport = "feishu";
 
 export function resolveDefaultTransports(env: NodeJS.ProcessEnv = process.env): RuntimeTransport[] {
   void env;
-  return ["feishu"];
+  return [];
 }
 
 export function parseRuntimeTransports(env: NodeJS.ProcessEnv = process.env): RuntimeTransport[] {

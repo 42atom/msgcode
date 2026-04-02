@@ -14,6 +14,7 @@ import { config } from "./config.js";
 import type { ChannelSendClient, InboundMessage } from "./channels/types.js";
 import crypto from "node:crypto";
 import { getVersion } from "./version.js";
+import { clearDaemonReadyState, writeDaemonReadyState } from "./runtime/singleton.js";
 
 const execAsync = promisify(exec);
 
@@ -699,6 +700,8 @@ async function createInboundDispatcher(
 }
 
 export async function startBot(): Promise<void> {
+  await clearDaemonReadyState();
+
   // M4-B: Preflight 校验（启动前检查依赖）
   const { loadManifest } = await import("./deps/load.js");
   const { runPreflight } = await import("./deps/preflight.js");
@@ -817,6 +820,12 @@ export async function startBot(): Promise<void> {
     activeTransports,
   });
 
+  await writeDaemonReadyState({
+    pid: process.pid,
+    readyAt: new Date().toISOString(),
+    transports: activeTransports,
+  });
+
   process.on("SIGINT", async () => {
     await stopBot();
     process.exit(0);
@@ -842,6 +851,7 @@ export async function startBot(): Promise<void> {
 }
 
 export async function stopBot(): Promise<void> {
+  await clearDaemonReadyState();
   console.log("停止 msgcode...");
   logger.info("停止 msgcode", { module: "commands" });
 

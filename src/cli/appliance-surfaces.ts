@@ -22,6 +22,14 @@ import {
   type SettingsGlobalSurfaceData,
 } from "../runtime/settings-global-surface.js";
 import {
+  readSettingsChannelsSurface,
+  type SettingsChannelsSurfaceData,
+} from "../runtime/settings-channels-surface.js";
+import {
+  readSettingsIdentitySurface,
+  type SettingsIdentitySurfaceData,
+} from "../runtime/settings-identity-surface.js";
+import {
   readWorkspaceThreadDetailSurface,
   readWorkspaceThreadSurface,
   type WorkspaceThreadDetailSurfaceData,
@@ -153,6 +161,50 @@ export function registerApplianceSurfaceCommands(cmd: Command): void {
       const status: CommandStatus = warnings.length > 0 ? "warning" : "pass";
       const envelope: Envelope<SettingsGlobalSurfaceData> = createEnvelope(
         "msgcode appliance settings-global",
+        startTime,
+        status,
+        data,
+        warnings,
+        errors,
+      );
+      envelope.exitCode = 0;
+      console.log(JSON.stringify(envelope, null, 2));
+      process.exit(0);
+    });
+
+  cmd
+    .command("settings-channels")
+    .description("输出 Channels/Feishu 真相读面 JSON")
+    .option("--json", "JSON 格式输出")
+    .action(async (_options: { json?: boolean }) => {
+      const startTime = Date.now();
+      const errors: Diagnostic[] = [];
+      const { data, warnings } = await readSettingsChannelsSurface();
+      const status: CommandStatus = warnings.length > 0 ? "warning" : "pass";
+      const envelope: Envelope<SettingsChannelsSurfaceData> = createEnvelope(
+        "msgcode appliance settings-channels",
+        startTime,
+        status,
+        data,
+        warnings,
+        errors,
+      );
+      envelope.exitCode = 0;
+      console.log(JSON.stringify(envelope, null, 2));
+      process.exit(0);
+    });
+
+  cmd
+    .command("settings-identity")
+    .description("输出 Settings/Identity 真相读面 JSON")
+    .option("--json", "JSON 格式输出")
+    .action(async (_options: { json?: boolean }) => {
+      const startTime = Date.now();
+      const errors: Diagnostic[] = [];
+      const { data, warnings } = await readSettingsIdentitySurface();
+      const status: CommandStatus = warnings.length > 0 ? "warning" : "pass";
+      const envelope: Envelope<SettingsIdentitySurfaceData> = createEnvelope(
+        "msgcode appliance settings-identity",
         startTime,
         status,
         data,

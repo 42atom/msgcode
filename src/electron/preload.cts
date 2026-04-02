@@ -35,12 +35,19 @@ const THREAD_CREATE_WORKSPACE_CHANNEL = "msgcode:thread-create-workspace" as con
 const THREAD_CREATE_THREAD_CHANNEL = "msgcode:thread-create-thread" as const;
 const THREAD_SET_WORKSPACE_MEMORY_ENABLED_CHANNEL = "msgcode:thread-set-workspace-memory-enabled" as const;
 const THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL = "msgcode:thread-patch-global-settings" as const;
+const THREAD_PATCH_SETTINGS_PROVIDERS_CHANNEL = "msgcode:thread-patch-settings-providers" as const;
+const THREAD_PROBE_SETTINGS_PROVIDER_CHANNEL = "msgcode:thread-probe-settings-provider" as const;
+const THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_CHANNEL = "msgcode:thread-patch-settings-channels-feishu" as const;
+const THREAD_PATCH_SETTINGS_IDENTITY_CHANNEL = "msgcode:thread-patch-settings-identity" as const;
+const THREAD_PATCH_SETTINGS_CAPABILITY_PREFERENCES_CHANNEL = "msgcode:thread-patch-settings-capability-preferences" as const;
+const THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_BINDING_CHANNEL = "msgcode:thread-patch-settings-channels-feishu-binding" as const;
 const THREAD_READ_WORKSPACE_SETTINGS_CHANNEL = "msgcode:thread-read-workspace-settings" as const;
 const THREAD_PATCH_WORKSPACE_SETTINGS_CHANNEL = "msgcode:thread-patch-workspace-settings" as const;
+const THREAD_PATCH_WORKSPACE_CAPABILITY_CHANNEL = "msgcode:thread-patch-workspace-capability" as const;
 const THREAD_UPDATED_CHANNEL = "msgcode:thread-updated" as const;
 
 type ThreadSurfaceRunCommandRequest =
-  | { command: "settings" | "workspace-tree" }
+  | { command: "settings" | "settings-identity" | "settings-channels" | "workspace-tree" }
   | { command: "thread"; workspace: string; threadId: string }
   | { command: "shared" | "profile" | "capabilities" | "hall" | "neighbor"; workspace: string };
 
@@ -55,7 +62,14 @@ type ShowPathInFinderRequest = {
 };
 
 type OpenSettingsWindowRequest = {
-  route?: "/settings" | "/settings/workspace";
+  route?:
+    | "/settings"
+    | "/settings/capabilities"
+    | "/settings/my-identity"
+    | "/settings/workspace"
+    | "/settings/channels/feishu"
+    | "/settings/channels/telegram"
+    | "/settings/channels/discord";
 };
 
 type CreateWorkspaceRequest = {
@@ -73,10 +87,17 @@ type SetWorkspaceMemoryEnabledRequest = {
 };
 
 type PatchGlobalSettingsRequest = Record<string, unknown>;
+type PatchSettingsProvidersRequest = Record<string, unknown>;
+type ProbeSettingsProviderRequest = Record<string, unknown>;
+type PatchSettingsChannelsFeishuRequest = Record<string, unknown>;
+type PatchSettingsIdentityRequest = Record<string, unknown>;
+type PatchSettingsCapabilityPreferencesRequest = Record<string, unknown>;
+type PatchSettingsChannelsFeishuBindingRequest = Record<string, unknown>;
 type ReadWorkspaceSettingsRequest = {
   workspacePath?: string;
 };
 type PatchWorkspaceSettingsRequest = Record<string, unknown>;
+type PatchWorkspaceCapabilityRequest = Record<string, unknown>;
 type ThreadUpdateEvent = {
   workspacePath: string;
   threadId: string;
@@ -92,8 +113,15 @@ export interface ThreadSurfaceBridge {
   createThread(request: CreateThreadRequest): Promise<unknown>;
   setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void>;
   patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown>;
+  patchSettingsProviders(request: PatchSettingsProvidersRequest): Promise<unknown>;
+  probeSettingsProvider(request: ProbeSettingsProviderRequest): Promise<unknown>;
+  patchSettingsChannelsFeishu(request: PatchSettingsChannelsFeishuRequest): Promise<unknown>;
+  patchSettingsIdentity(request: PatchSettingsIdentityRequest): Promise<unknown>;
+  patchSettingsCapabilityPreferences(request: PatchSettingsCapabilityPreferencesRequest): Promise<unknown>;
+  patchSettingsChannelsFeishuBinding(request: PatchSettingsChannelsFeishuBindingRequest): Promise<unknown>;
   readWorkspaceSettings(request?: ReadWorkspaceSettingsRequest): Promise<unknown>;
   patchWorkspaceSettings(request: PatchWorkspaceSettingsRequest): Promise<unknown>;
+  patchWorkspaceCapability(request: PatchWorkspaceCapabilityRequest): Promise<unknown>;
   onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void;
 }
 
@@ -117,8 +145,15 @@ export function createThreadSurfaceIpcWhitelist(
     THREAD_CREATE_THREAD_CHANNEL,
     THREAD_SET_WORKSPACE_MEMORY_ENABLED_CHANNEL,
     THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL,
+    THREAD_PATCH_SETTINGS_PROVIDERS_CHANNEL,
+    THREAD_PROBE_SETTINGS_PROVIDER_CHANNEL,
+    THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_CHANNEL,
+    THREAD_PATCH_SETTINGS_IDENTITY_CHANNEL,
+    THREAD_PATCH_SETTINGS_CAPABILITY_PREFERENCES_CHANNEL,
+    THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_BINDING_CHANNEL,
     THREAD_READ_WORKSPACE_SETTINGS_CHANNEL,
     THREAD_PATCH_WORKSPACE_SETTINGS_CHANNEL,
+    THREAD_PATCH_WORKSPACE_CAPABILITY_CHANNEL,
   ]);
   const allowedSubscribe = new Set<string>([
     THREAD_UPDATED_CHANNEL,
@@ -175,11 +210,32 @@ function createThreadSurfaceBridge(
     async patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown> {
       return await ipcInvoker.invoke(THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL, request);
     },
+    async patchSettingsProviders(request: PatchSettingsProvidersRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_SETTINGS_PROVIDERS_CHANNEL, request);
+    },
+    async probeSettingsProvider(request: ProbeSettingsProviderRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PROBE_SETTINGS_PROVIDER_CHANNEL, request);
+    },
+    async patchSettingsChannelsFeishu(request: PatchSettingsChannelsFeishuRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_CHANNEL, request);
+    },
+    async patchSettingsIdentity(request: PatchSettingsIdentityRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_SETTINGS_IDENTITY_CHANNEL, request);
+    },
+    async patchSettingsCapabilityPreferences(request: PatchSettingsCapabilityPreferencesRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_SETTINGS_CAPABILITY_PREFERENCES_CHANNEL, request);
+    },
+    async patchSettingsChannelsFeishuBinding(request: PatchSettingsChannelsFeishuBindingRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_BINDING_CHANNEL, request);
+    },
     async readWorkspaceSettings(request: ReadWorkspaceSettingsRequest = {}): Promise<unknown> {
       return await ipcInvoker.invoke(THREAD_READ_WORKSPACE_SETTINGS_CHANNEL, request);
     },
     async patchWorkspaceSettings(request: PatchWorkspaceSettingsRequest): Promise<unknown> {
       return await ipcInvoker.invoke(THREAD_PATCH_WORKSPACE_SETTINGS_CHANNEL, request);
+    },
+    async patchWorkspaceCapability(request: PatchWorkspaceCapabilityRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_WORKSPACE_CAPABILITY_CHANNEL, request);
     },
     onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void {
       if (!ipcInvoker.on || !ipcInvoker.off) {

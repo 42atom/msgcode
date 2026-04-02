@@ -11,6 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import type { BotType } from "./router.js";
 import { executeAgentTurn, runAgentChat } from "./agent-backend.js";
+import { resolveAgentBackendRuntime } from "./agent-backend/config.js";
+import { resolveBaseSystemPrompt } from "./agent-backend/prompt.js";
 import { buildActionJournalToolSequence, countActionJournalActs } from "./agent-backend/types.js";
 import type { InboundMessage } from "./channels/types.js";
 import { clearTtsPrefs, getTtsPrefs, getVoiceReplyMode, setTtsPrefs, setVoiceReplyMode } from "./state/store.js";
@@ -92,6 +94,26 @@ function buildBackgroundTaskGoal(params: {
 
 function buildBackgroundTaskKickoffText(): string {
     return "这轮排查已转后台继续，我做完后会直接回帖。";
+}
+
+function shouldUseDesktopLocalDirectChat(context: HandlerContext, provider: string): boolean {
+    return resolveAgentBackendRuntime(provider).id === "local-openai"
+        && context.originalMessage.transport === "web"
+        && (
+            context.originalMessage.sender === "desktop-ui"
+            || context.originalMessage.handle === "desktop-ui"
+        );
+}
+
+async function buildDesktopLocalDirectChatSystem(systemOverride?: string): Promise<string> {
+    const baseSystem = await resolveBaseSystemPrompt(systemOverride);
+    const directChatConstraint = [
+        "当前处于桌面直聊模式。",
+        "你不能假装已经调用工具、shell、bash、终端、网络诊断、MCP 或任何外部命令。",
+        "除非用户明确要求命令示例，否则不要输出命令、伪造执行日志、测速结果或工具回执。",
+        "能直接回答就直接回答；若确实需要外部操作才能知道事实，明确说明你还没有执行。",
+    ].join("\n");
+    return [baseSystem.trim(), directChatConstraint].filter(Boolean).join("\n\n");
 }
 
 async function buildTmuxStylePreamble(
@@ -666,27 +688,55 @@ export class RuntimeRouterHandler implements CommandHandler {
 
             // P5.6.1-R2: Persona 全量退役，不再注入 personaContent
             const personaContent = undefined;
-            // P5.7-R3e: 主链走路由分发（no-tool / tool / complex-tool）
-            const routedResult = await executeAgentTurn({
-                prompt: assembledContext.prompt,
-                system: personaContent,
-                ...(context.projectDir ? { workspacePath: context.projectDir } : {}),
-                agentProvider: provider,
-                traceId,
-                runContext: {
-                    runId: run.runId,
-                    sessionKey: run.sessionKey,
-                    source: "message",
-                },
-                // P5.6.8-R4b: 注入短期记忆上下文
-                windowMessages: assembledContext.windowMessages,
-                workstateContext: assembledContext.workstateContext,
-                summaryContext: assembledContext.summaryContext,
-                // P5.6.8-R4e: 注入 SOUL 上下文（direct only）
-                soulContext: assembledContext.soulContext,
-                currentMessageId: context.originalMessage.id,
-                defaultActionTargetMessageId: assembledContext.defaultActionTargetMessageId,
-            });
+            const useDesktopLocalDirectChat = shouldUseDesktopLocalDirectChat(context, provider);
+            const routedResult = useDesktopLocalDirectChat
+                ? {
+                    answer: await runAgentChat({
+                        prompt: assembledContext.prompt,
+                        system: await buildDesktopLocalDirectChatSystem(personaContent),
+                        backendRuntime: resolveAgentBackendRuntime(provider),
+                        temperature: 0,
+                        windowMessages: assembledContext.windowMessages,
+                        workstateContext: assembledContext.workstateContext,
+                        summaryContext: assembledContext.summaryContext,
+                        soulContext: assembledContext.soulContext,
+                    }),
+                    route: "no-tool" as const,
+                    decisionSource: "model" as const,
+                    temperature: 0,
+                    toolCall: undefined,
+                    actionJournal: [],
+                    continuable: false,
+                    quotaProfile: undefined,
+                    perTurnToolCallLimit: undefined,
+                    perTurnToolStepLimit: undefined,
+                    remainingToolCalls: undefined,
+                    remainingSteps: undefined,
+                    continuationReason: undefined,
+                    quotaSignal: undefined,
+                    verifyResult: undefined,
+                }
+                // P5.7-R3e: 主链走路由分发（no-tool / tool / complex-tool）
+                : await executeAgentTurn({
+                    prompt: assembledContext.prompt,
+                    system: personaContent,
+                    ...(context.projectDir ? { workspacePath: context.projectDir } : {}),
+                    agentProvider: provider,
+                    traceId,
+                    runContext: {
+                        runId: run.runId,
+                        sessionKey: run.sessionKey,
+                        source: "message",
+                    },
+                    // P5.6.8-R4b: 注入短期记忆上下文
+                    windowMessages: assembledContext.windowMessages,
+                    workstateContext: assembledContext.workstateContext,
+                    summaryContext: assembledContext.summaryContext,
+                    // P5.6.8-R4e: 注入 SOUL 上下文（direct only）
+                    soulContext: assembledContext.soulContext,
+                    currentMessageId: context.originalMessage.id,
+                    defaultActionTargetMessageId: assembledContext.defaultActionTargetMessageId,
+                });
             const clean = (routedResult.answer || "").trim();
             if (!clean) {
                 const errorMessage = "Agent Backend 未返回可展示的文本（可能模型只输出了 reasoning、发生截断，或模型已崩溃）";

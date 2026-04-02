@@ -1,9 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { Popover } from "bits-ui";
   import { bridge } from "$lib/bridge.js";
   import arrowLeftLineIcon from "$lib/assets/icons/arrow-left-line.svg";
   import arrowRightLineIcon from "$lib/assets/icons/arrow-right-line.svg";
   import baseLineIcon from "$lib/assets/icons/base-line.svg";
+  import brainLineIcon from "$lib/assets/icons/brain-line.svg";
   import chevronDownIcon from "$lib/assets/icons/chevron-down.svg";
   import finderLineIcon from "$lib/assets/icons/finder-line.svg";
   import neighborLineIcon from "$lib/assets/icons/neighbor-line.svg";
@@ -12,7 +14,9 @@
   import settingsLineIcon from "$lib/assets/icons/settings-line.svg";
   import workspaceLineIcon from "$lib/assets/icons/workspace-line.svg";
   import type {
+    SettingsEnvelope,
     ThreadSurfaceSection,
+    WorkspaceSettingsEnvelope,
     WorkspaceTreeItem,
   } from "$lib/types.js";
   import {
@@ -52,6 +56,17 @@
   let isSubmitting = $state(false);
   let isLeftPanelCollapsed = $state(false);
   let isRightPanelCollapsed = $state(false);
+  let composerModelOpen = $state(false);
+  let composerModelItems = $state<Array<{
+    value: string;
+    label: string;
+    note?: string;
+  }>>([]);
+  let composerModelState = $state<"idle" | "loading" | "loaded" | "error">("idle");
+  let composerModelError = $state("");
+  let isSavingComposerModel = $state(false);
+
+  const CLEAR_COMPOSER_MODEL_VALUE = "__clear__";
 
   ////// lifecycle
   onMount(async () => {
@@ -299,6 +314,138 @@
     return workspaceItems().find((workspace) => workspace.name === mainWindow.selectedWorkspace) ?? null;
   }
 
+  function currentBrainModel(): string {
+    const model = mainWindow.shared?.data?.capabilities?.capabilities
+      ?.find((entry) => entry.id === "brain")
+      ?.model
+      ?.trim();
+    return model && model !== "auto" ? model : "";
+  }
+
+  function composerModelButtonLabel(): string {
+    return currentBrainModel() || "请指定聊天模型";
+  }
+
+  function resolveComposerLane(): "api" | "local" | null {
+    const lane = mainWindow.shared?.data?.capabilities?.runtime?.lane;
+    return lane === "api" || lane === "local" ? lane : null;
+  }
+
+  function resolveProviderModelItems(
+    settingsEnvelope: SettingsEnvelope,
+    workspaceEnvelope: WorkspaceSettingsEnvelope,
+  ): Array<{ value: string; label: string; note?: string }> {
+    const lane = resolveComposerLane();
+    if (!lane) {
+      return [];
+    }
+
+    const configuredProvider = lane === "api"
+      ? workspaceEnvelope.data?.workspace?.data?.provider?.api?.trim()
+      : workspaceEnvelope.data?.workspace?.data?.provider?.local?.trim();
+    const fallbackProvider = lane === "api"
+      ? settingsEnvelope.data?.agentDefaults?.data?.defaults?.api?.provider?.trim()
+      : settingsEnvelope.data?.agentDefaults?.data?.defaults?.local?.provider?.trim();
+    const providerId = configuredProvider || fallbackProvider || "";
+    if (!providerId) {
+      return [];
+    }
+
+    const provider = settingsEnvelope.data?.providers?.data?.providers?.[providerId];
+    const providerModels = Object.values(provider?.models ?? {})
+      .filter((entry) => Boolean(entry?.id?.trim()) && entry.enabled !== false)
+      .map((entry) => ({
+        value: entry.id?.trim() ?? "",
+        label: entry.name?.trim() || entry.id?.trim() || "",
+        note: provider?.name?.trim() || providerId,
+      }))
+      .filter((entry) => entry.value)
+      .sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
+
+    const currentModel = currentBrainModel();
+    if (currentModel && !providerModels.some((entry) => entry.value === currentModel)) {
+      providerModels.unshift({
+        value: currentModel,
+        label: currentModel,
+        note: "当前模型",
+      });
+    }
+
+    return [
+      {
+        value: CLEAR_COMPOSER_MODEL_VALUE,
+        label: "清除指定模型",
+        note: "回到未指定状态",
+      },
+      ...providerModels,
+    ];
+  }
+
+  async function loadComposerModelItems(): Promise<void> {
+    const workspacePath = mainWindow.selectedWorkspacePath.trim();
+    if (!workspacePath) {
+      composerModelItems = [];
+      composerModelState = "error";
+      composerModelError = "当前未选择工作区";
+      return;
+    }
+
+    composerModelState = "loading";
+    composerModelError = "";
+    try {
+      const [settingsEnvelope, workspaceEnvelope] = await Promise.all([
+        bridge.runCommand<SettingsEnvelope>({ command: "settings" }),
+        bridge.readWorkspaceSettings<WorkspaceSettingsEnvelope>({ workspacePath }),
+      ]);
+      composerModelItems = resolveProviderModelItems(settingsEnvelope, workspaceEnvelope);
+      composerModelState = "loaded";
+    } catch (error) {
+      composerModelItems = [];
+      composerModelState = "error";
+      composerModelError = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  async function handleComposerModelOpenChange(nextOpen: boolean): Promise<void> {
+    composerModelOpen = nextOpen;
+    if (nextOpen) {
+      await loadComposerModelItems();
+    }
+  }
+
+  async function applyComposerModelSelection(value: string): Promise<void> {
+    const workspacePath = mainWindow.selectedWorkspacePath.trim();
+    if (!workspacePath || isSavingComposerModel) {
+      return;
+    }
+
+    const currentModel = currentBrainModel();
+    const nextModel = value === CLEAR_COMPOSER_MODEL_VALUE ? "" : value.trim();
+    if (nextModel === currentModel || (!nextModel && !currentModel)) {
+      composerModelOpen = false;
+      return;
+    }
+
+    isSavingComposerModel = true;
+    composerModelError = "";
+    try {
+      await bridge.patchWorkspaceCapability({
+        workspacePath,
+        capabilityId: "brain",
+        ...(nextModel ? { model: nextModel } : { clear: true }),
+      });
+      mainWindow.shared = await bridge.runCommand<typeof mainWindow.shared>({
+        command: "shared",
+        workspace: workspacePath,
+      }) ?? null;
+      composerModelOpen = false;
+    } catch (error) {
+      composerModelError = error instanceof Error ? error.message : String(error);
+    } finally {
+      isSavingComposerModel = false;
+    }
+  }
+
   function currentThreadTitle(): string {
     return mainWindow.thread?.data?.thread?.title ?? mainWindow.selectedThreadId ?? "当前线程";
   }
@@ -468,6 +615,41 @@
   }
 
   ////// composer
+  async function refreshThreadAfterSubmit(params: {
+    workspace: string;
+    workspacePath: string;
+    threadId: string;
+  }): Promise<void> {
+    const threadKey = buildThreadKey(params.workspacePath, params.threadId);
+
+    try {
+      const refreshedThread = await bridge.runCommand<typeof mainWindow.thread>({
+        command: "thread",
+        workspace: params.workspace,
+        threadId: params.threadId,
+      });
+
+      const currentThreadKey = buildThreadKey(
+        mainWindow.selectedWorkspacePath,
+        mainWindow.selectedThreadId,
+      );
+      if (currentThreadKey !== threadKey) {
+        return;
+      }
+
+      mainWindow.thread = refreshedThread ?? null;
+
+      const messages = mainWindow.thread?.data?.thread?.messages ?? [];
+      const latestMessage = messages[messages.length - 1];
+      if (!latestMessage || latestMessage.assistant) {
+        pendingComposerThreads.delete(threadKey);
+        pendingComposerErrors.delete(threadKey);
+      }
+    } catch (error) {
+      console.error("Composer submit reload error:", error);
+    }
+  }
+
   async function submitComposer(): Promise<void> {
     const text = composerInput.trim();
     if (!text || isSubmitting || !mainWindow.selectedWorkspacePath || !mainWindow.selectedThreadId) {
@@ -478,30 +660,28 @@
       mainWindow.selectedWorkspacePath,
       mainWindow.selectedThreadId,
     );
+    const selectedWorkspace = mainWindow.selectedWorkspace;
+    const selectedWorkspacePath = mainWindow.selectedWorkspacePath;
+    const selectedThreadId = mainWindow.selectedThreadId;
     isSubmitting = true;
+    pendingComposerErrors.delete(threadKey);
 
     try {
       await bridge.sendThreadInput({
-        workspacePath: mainWindow.selectedWorkspacePath,
-        threadId: mainWindow.selectedThreadId,
+        workspacePath: selectedWorkspacePath,
+        threadId: selectedThreadId,
         text,
       });
 
       composerInput = "";
-
-      const refreshedThread = await bridge.runCommand<typeof mainWindow.thread>({
-        command: "thread",
-        workspace: mainWindow.selectedWorkspace,
-        threadId: mainWindow.selectedThreadId,
+      pendingComposerThreads.add(threadKey);
+      void refreshThreadAfterSubmit({
+        workspace: selectedWorkspace,
+        workspacePath: selectedWorkspacePath,
+        threadId: selectedThreadId,
       });
-      mainWindow.thread = refreshedThread ?? null;
-
-      const messages = mainWindow.thread?.data?.thread?.messages ?? [];
-      const latestMessage = messages[messages.length - 1];
-      if (latestMessage && !latestMessage.assistant) {
-        pendingComposerThreads.add(threadKey);
-      }
     } catch (error) {
+      pendingComposerThreads.delete(threadKey);
       const errorMessage = error instanceof Error ? error.message : String(error);
       pendingComposerErrors.set(threadKey, errorMessage);
     } finally {
@@ -774,7 +954,8 @@
 
       {#if mainWindow.thread?.data?.thread?.writable}
         {@const threadKey = buildThreadKey(mainWindow.selectedWorkspacePath, mainWindow.selectedThreadId)}
-        {@const isPending = pendingComposerThreads.has(threadKey) || isSubmitting}
+        {@const isPending = pendingComposerThreads.has(threadKey)}
+        {@const isComposerLocked = isPending || isSubmitting}
         {@const composerError = pendingComposerErrors.get(threadKey)}
         <div class="border-t border-black/8 bg-white px-5 py-3">
           <div class={`mx-auto flex ${threadViewportWidthClass()} items-end gap-3 rounded-[14px] border border-black/8 bg-[#fbfbfc] px-3 py-2.5`}>
@@ -791,13 +972,72 @@
                 placeholder="在这里输入消息"
                 bind:value={composerInput}
                 onkeydown={handleComposerKeydown}
-                disabled={isPending}
+                disabled={isComposerLocked}
               ></textarea>
 
-              <div class="mt-1 flex items-center gap-2 text-[11px] text-black/38">
-                <span>{mainWindow.selectedWorkspace || "未选工作区"}</span>
-                <span>·</span>
-                <span class="truncate">{mainWindow.selectedThreadId || "未选线程"}</span>
+              <div class="mt-1 flex items-center gap-2">
+                <Popover.Root bind:open={composerModelOpen} onOpenChange={handleComposerModelOpenChange}>
+                  <Popover.Trigger
+                    aria-label="切换模型"
+                    class={`inline-flex h-7 max-w-full items-center gap-2 rounded-full border px-2.5 text-[11px] font-medium transition ${
+                      currentBrainModel()
+                        ? "border-black/10 bg-white text-[#171719] hover:bg-[#f4f5f7]"
+                        : "border-[#f0c36d] bg-[#fff7e7] text-[#8a5a00] hover:bg-[#fff1cf]"
+                    }`}
+                  >
+                    <img src={brainLineIcon} alt="" class="h-3.5 w-3.5 shrink-0 opacity-80" />
+                    <span class="truncate">{composerModelButtonLabel()}</span>
+                    <img src={chevronDownIcon} alt="" class="h-3.5 w-3.5 shrink-0 opacity-60" />
+                  </Popover.Trigger>
+
+                  <Popover.Portal>
+                    <Popover.Content
+                      side="top"
+                      align="start"
+                      sideOffset={10}
+                      class="z-50 w-[280px] overflow-hidden rounded-[14px] border border-[#d7d8dc] bg-white shadow-[0_16px_40px_rgba(15,23,42,0.16)] outline-none"
+                    >
+                      <div class="border-b border-[#ececf0] px-3 py-2.5">
+                        <p class="text-[12px] font-semibold text-[#111111]">切换模型</p>
+                        <p class="mt-1 text-[11px] text-black/45">只改当前工作区大脑模型。</p>
+                      </div>
+
+                      {#if composerModelState === "loading"}
+                        <div class="px-3 py-4 text-[12px] text-black/45">模型列表加载中</div>
+                      {:else if composerModelState === "error"}
+                        <div class="px-3 py-4 text-[12px] text-red-500">{composerModelError || "模型列表加载失败"}</div>
+                      {:else if composerModelItems.length === 0}
+                        <div class="px-3 py-4 text-[12px] text-black/45">当前 provider 还没有可切换模型。</div>
+                      {:else}
+                        <div class="max-h-[280px] overflow-auto py-1.5">
+                          {#each composerModelItems as item (item.value)}
+                            {@const selected = (item.value === CLEAR_COMPOSER_MODEL_VALUE ? "" : item.value) === currentBrainModel() || (item.value === CLEAR_COMPOSER_MODEL_VALUE && !currentBrainModel())}
+                            <button
+                              type="button"
+                              class={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition ${
+                                selected
+                                  ? "bg-[#f1f2f4] text-[#111111]"
+                                  : "text-[#171719] hover:bg-[#f7f8fa]"
+                              }`}
+                              onclick={() => void applyComposerModelSelection(item.value)}
+                              disabled={isSavingComposerModel}
+                            >
+                              <div class="min-w-0">
+                                <p class="truncate text-[12px] font-semibold">{item.label}</p>
+                                {#if item.note}
+                                  <p class="mt-0.5 text-[10px] text-black/40">{item.note}</p>
+                                {/if}
+                              </div>
+                              {#if selected}
+                                <span class="shrink-0 text-[10px] font-medium text-black/40">当前</span>
+                              {/if}
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
               </div>
             </div>
 
@@ -805,7 +1045,7 @@
               type="button"
               class="inline-flex h-8 shrink-0 items-center rounded-full bg-[#111214] px-3.5 text-[12px] font-semibold text-white transition hover:bg-[#27282c] disabled:bg-black/18 disabled:text-white/80"
               onclick={() => void submitComposer()}
-              disabled={isPending || !composerInput.trim()}
+              disabled={isComposerLocked || !composerInput.trim()}
               title="Enter 发送，Shift+Enter 换行"
             >
               发送

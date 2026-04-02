@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { patchSettings } from "../src/config/settings.js";
 import { readSettingsGlobalSurface } from "../src/runtime/settings-global-surface.js";
-import { writeProviderRegistry, type ProviderRegistry } from "../src/config/providers.js";
+import { writeProvidersConfig, type UserProvidersConfig } from "../src/config/user-config.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -41,11 +41,18 @@ describe("P7-TK0412: settings truth access baseline", () => {
     expect(data.settings.exists).toBe(false);
     expect(data.settings.source).toBe("default");
     expect(data.settings.data.appearance.theme).toBe("system");
+    expect(data.providerCatalog.path).toContain("src/config/provider-catalog.ts");
     expect(data.providers.path).toBe(path.join(configDir, "providers.json"));
     expect(data.providers.exists).toBe(false);
     expect(data.providers.source).toBe("default");
-    expect(data.providers.data.providers.openai?.kind).toBe("api");
+    expect(data.providers.data.providers.minimax?.kind).toBe("api");
+    expect(data.providers.data.providers.lmstudio?.kind).toBe("local");
+    expect(data.agentDefaults.path).toBe(path.join(configDir, "agent_defaults.json"));
+    expect(data.agentDefaults.exists).toBe(false);
+    expect(data.agentDefaults.source).toBe("default");
+    expect(data.agentDefaults.data.defaults.api.provider).toBe("minimax");
     expect(warnings.some((warning) => warning.code === "SETTINGS_GLOBAL_PROVIDERS_READ_FAILED")).toBe(true);
+    expect(warnings.some((warning) => warning.code === "SETTINGS_GLOBAL_AGENT_DEFAULTS_READ_FAILED")).toBe(true);
   });
 
   it("settings.json 损坏时应大声告密并降级为 fallback", async () => {
@@ -80,15 +87,9 @@ describe("P7-TK0412: settings truth access baseline", () => {
       defaults: {
         api: {
           provider: "openai",
-          slots: {
-            text: { model: "gpt-5.4" },
-          },
         },
         local: {
           provider: "lmstudio",
-          slots: {
-            text: { model: "auto" },
-          },
         },
         tmux: {
           client: "codex",
@@ -150,26 +151,30 @@ describe("P7-TK0412: settings truth access baseline", () => {
       },
     });
 
-    const registry: ProviderRegistry = {
+    const providers: UserProvidersConfig = {
       version: 1,
       updatedAtMs: 0,
       providers: {
         openai: {
           id: "openai",
-          label: "OpenAI",
+          name: "OpenAI",
           kind: "api",
-          type: "openai",
+          protocol: "openai-compatible",
+          baseUrl: "https://api.openai.com",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "json-openai-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
-          connection: {
-            baseUrl: "https://api.openai.com/v1",
-          },
-          auth: {
-            apiKey: "json-openai-key",
-          },
+          fallbackTextModel: "gpt-5.4",
           models: {
             "gpt-5.4": {
               id: "gpt-5.4",
-              label: "GPT-5.4",
+              name: "GPT-5.4",
               enabled: true,
               discovered: false,
             },
@@ -177,27 +182,18 @@ describe("P7-TK0412: settings truth access baseline", () => {
         },
         lmstudio: {
           id: "lmstudio",
-          label: "LM Studio",
+          name: "LM Studio",
           kind: "local",
-          type: "lmstudio",
+          protocol: "openai-compatible",
+          baseUrl: "http://127.0.0.1:1234",
+          apiKeys: [],
           enabled: true,
-          connection: {
-            baseUrl: "http://127.0.0.1:1234",
-          },
-          auth: {
-            apiKey: "",
-          },
-          runtime: {
-            nativeApiEnabled: true,
-            supportsModelLifecycle: true,
-            modelsListPath: "/api/v1/models",
-            timeoutMs: 120000,
-          },
+          fallbackTextModel: "auto",
           models: {},
         },
       },
     };
-    await writeProviderRegistry(registry);
+    await writeProvidersConfig(providers);
 
     const { stdout } = await execFileAsync("node", [
       "--import",
@@ -221,8 +217,19 @@ describe("P7-TK0412: settings truth access baseline", () => {
     expect(payload.data.settings.path).toBe(path.join(configDir, "settings.json"));
     expect(payload.data.settings.data.appearance.theme).toBe("dark");
     expect(payload.data.settings.data.notifications.soundEnabled).toBe(false);
+    expect(payload.data.providerCatalog.path).toContain("src/config/provider-catalog.ts");
     expect(payload.data.providers.path).toBe(path.join(configDir, "providers.json"));
-    expect(payload.data.providers.data.providers.openai.models["gpt-5.4"].label).toBe("GPT-5.4");
-    expect(payload.data.providers.data.providers.openai.auth.apiKey).toBe("json-openai-key");
+    expect(payload.data.providers.data.providers.openai.models["gpt-5.4"].name).toBe("GPT-5.4");
+    expect(payload.data.providers.data.providers.openai.apiKeys).toEqual([
+      {
+        id: "key-primary",
+        label: "Primary",
+        apiKey: "json-openai-key",
+        enabled: true,
+      },
+    ]);
+    expect(payload.data.agentDefaults.path).toBe(path.join(configDir, "agent_defaults.json"));
+    expect(payload.data.agentDefaults.data.defaults.api.provider).toBe("openai");
+    expect(payload.data.agentDefaults.data.defaults.local.provider).toBe("lmstudio");
   });
 });

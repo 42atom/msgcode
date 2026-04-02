@@ -72,6 +72,23 @@ export function resolveMsgcodeLogDir(env: NodeJS.ProcessEnv = process.env): stri
   return getMsgcodeLogDir(env);
 }
 
+function resolveExecutableOverride(label: string, value: string | undefined): string | null {
+  const normalized = value?.trim();
+  if (!normalized) {
+    return null;
+  }
+
+  if (!path.isAbsolute(normalized) && !normalized.startsWith(".") && !normalized.includes(path.sep)) {
+    return normalized;
+  }
+
+  const resolved = path.resolve(normalized);
+  if (!existsSync(resolved)) {
+    throw new Error(`Missing ${label}: ${resolved}`);
+  }
+  return resolved;
+}
+
 export function resolveLaunchAgentLabel(): string {
   return MSGCODE_LAUNCH_AGENT_LABEL;
 }
@@ -120,7 +137,17 @@ export function resolveDaemonCommandConfig(env: NodeJS.ProcessEnv = process.env)
   workingDirectory: string;
   environment: Record<string, string | undefined>;
 } {
-  const daemonEntry = resolveRuntimeEntry("daemon", { projectRoot: PROJECT_ROOT, env });
+  const explicitNode = resolveExecutableOverride("MSGCODE_NODE_PATH", env.MSGCODE_NODE_PATH);
+  const npmNodeExecPath = resolveExecutableOverride("npm_node_execpath", env.npm_node_execpath);
+  const runtimeRoot = env.MSGCODE_RUNTIME_ROOT?.trim();
+  const bundledNodePath = runtimeRoot
+    ? path.resolve(runtimeRoot, "node", "bin", "node")
+    : null;
+  const nodePath = explicitNode
+    ?? npmNodeExecPath
+    ?? (bundledNodePath && existsSync(bundledNodePath) ? bundledNodePath : null)
+    ?? process.execPath;
+  const daemonEntry = resolveRuntimeEntry("daemon", { projectRoot: PROJECT_ROOT, env, nodePath });
 
   return {
     programArguments: [daemonEntry.command, ...daemonEntry.args],
@@ -422,24 +449,25 @@ export async function stopLaunchAgent(
   return await readLaunchAgentRuntime(env);
 }
 
-async function readLastNonEmptyLine(filePath: string): Promise<string | null> {
-  try {
-    const raw = await fs.readFile(filePath, "utf8");
-    const lines = raw.split(/\r?\n/).map((line) => line.trim());
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      if (lines[i]) {
-        return lines[i];
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 export async function readLastDaemonErrorLine(
   env: NodeJS.ProcessEnv = process.env
 ): Promise<string | null> {
   const { stdoutPath, stderrPath } = resolveLaunchAgentLogPaths(env);
-  return (await readLastNonEmptyLine(stderrPath)) ?? (await readLastNonEmptyLine(stdoutPath));
+  for (const filePath of [stderrPath, stdoutPath]) {
+    try {
+      const raw = await fs.readFile(filePath, "utf8");
+      const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        if (lines[i].startsWith("[Daemon]")) {
+          return lines[i];
+        }
+      }
+      if (lines.length > 0) {
+        return lines[lines.length - 1];
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
 }

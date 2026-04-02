@@ -4,6 +4,11 @@ import {
   getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
+  getPatchSettingsChannelsFeishuBindingChannel,
+  getPatchSettingsChannelsFeishuChannel,
+  getPatchSettingsIdentityChannel,
+  getProbeSettingsProviderChannel,
+  getPatchSettingsProvidersChannel,
   getPatchWorkspaceSettingsChannel,
   getReadWorkspaceSettingsChannel,
   getThreadSurfaceReadChannel,
@@ -28,6 +33,11 @@ type ThreadSurfaceIpcChannel =
   | ReturnType<typeof getCreateThreadChannel>
   | ReturnType<typeof getSetWorkspaceMemoryEnabledChannel>
   | ReturnType<typeof getPatchGlobalSettingsChannel>
+  | ReturnType<typeof getPatchSettingsProvidersChannel>
+  | ReturnType<typeof getProbeSettingsProviderChannel>
+  | ReturnType<typeof getPatchSettingsChannelsFeishuChannel>
+  | ReturnType<typeof getPatchSettingsIdentityChannel>
+  | ReturnType<typeof getPatchSettingsChannelsFeishuBindingChannel>
   | ReturnType<typeof getReadWorkspaceSettingsChannel>
   | ReturnType<typeof getPatchWorkspaceSettingsChannel>;
 
@@ -53,6 +63,11 @@ export function createThreadSurfaceIpcWhitelist(
     getCreateThreadChannel(),
     getSetWorkspaceMemoryEnabledChannel(),
     getPatchGlobalSettingsChannel(),
+    getPatchSettingsProvidersChannel(),
+    getProbeSettingsProviderChannel(),
+    getPatchSettingsChannelsFeishuChannel(),
+    getPatchSettingsIdentityChannel(),
+    getPatchSettingsChannelsFeishuBindingChannel(),
     getReadWorkspaceSettingsChannel(),
     getPatchWorkspaceSettingsChannel(),
   ]);

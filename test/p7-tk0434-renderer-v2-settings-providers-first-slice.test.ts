@@ -83,6 +83,8 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
     expect(Array.isArray(data.providerCatalog.data)).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "openai")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "kimi")).toBe(true);
+    expect(data.providerCatalog.data.some((entry) => entry.id === "minimax")).toBe(true);
+    expect(data.providerCatalog.data.some((entry) => entry.id === "minimax-api")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "siliconflow")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "zhipu")).toBe(true);
     expect(data.providerCatalog.data.some((entry) => entry.id === "z-ai")).toBe(true);
@@ -114,7 +116,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
         kind: "api",
         protocol: "openai-compatible",
         baseUrl: "https://openai.example",
-        apiKey: "ui-openai-key",
+        apiKeys: [
+          {
+            id: "key-primary",
+            label: "Primary",
+            apiKey: "ui-openai-key",
+            enabled: true,
+          },
+        ],
         enabled: true,
         fallbackTextModel: "gpt-5.4",
         models: [],
@@ -128,7 +137,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
 
     expect(result.providers.source).toBe("providers.json");
     expect(result.providers.data.providers.openai.baseUrl).toBe("https://openai.example");
-    expect(result.providers.data.providers.openai.apiKey).toBe("ui-openai-key");
+    expect(result.providers.data.providers.openai.apiKeys).toEqual([
+      {
+        id: "key-primary",
+        label: "Primary",
+        apiKey: "ui-openai-key",
+        enabled: true,
+      },
+    ]);
     expect(result.providers.data.providers.openai.protocol).toBe("openai-compatible");
     expect(result.providers.data.providers.openai.fallbackTextModel).toBe("gpt-5.4");
     expect(result.agentDefaults.data.activeLane).toBe("api");
@@ -138,7 +154,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
     const persistedDefaults = JSON.parse(await fs.readFile(path.join(configDir, "agent_defaults.json"), "utf8"));
 
     expect(persistedProviders.providers.openai.baseUrl).toBe("https://openai.example");
-    expect(persistedProviders.providers.openai.apiKey).toBe("ui-openai-key");
+    expect(persistedProviders.providers.openai.apiKeys).toEqual([
+      {
+        id: "key-primary",
+        label: "Primary",
+        apiKey: "ui-openai-key",
+        enabled: true,
+      },
+    ]);
     expect(persistedProviders.providers.openai.fallbackTextModel).toBe("gpt-5.4");
     expect(persistedDefaults.activeLane).toBe("api");
     expect(persistedDefaults.defaults.api.provider).toBe("openai");
@@ -191,7 +214,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
         kind: "api",
         protocol: "openai-compatible",
         baseUrl: "https://openai.example",
-        apiKey: "openai-key",
+        apiKeys: [
+          {
+            id: "key-primary",
+            label: "Primary",
+            apiKey: "openai-key",
+            enabled: true,
+          },
+        ],
         enabled: true,
         models: [],
       },
@@ -283,7 +313,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
           kind: "api",
           protocol: "openai-compatible",
           baseUrl: "https://probe-openai.example",
-          apiKey: "probe-openai-key",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "probe-openai-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
           fallbackTextModel: "",
           models: [],
@@ -330,7 +367,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
           kind: "api",
           protocol: "openai-compatible",
           baseUrl: "https://probe-deepseek.example",
-          apiKey: "probe-deepseek-key",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "probe-deepseek-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
           fallbackTextModel: "",
           models: [],
@@ -339,6 +383,7 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
 
       const result = await runProbeSettingsProvider({
         providerId: "deepseek",
+        persistModels: true,
       });
 
       expect(result.status).toBe("ok");
@@ -347,7 +392,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
       const persistedProviders = JSON.parse(await fs.readFile(path.join(configDir, "providers.json"), "utf8"));
       expect(persistedProviders.providers.deepseek.enabled).toBe(true);
       expect(persistedProviders.providers.deepseek.baseUrl).toBe("https://probe-deepseek.example");
-      expect(persistedProviders.providers.deepseek.apiKey).toBe("probe-deepseek-key");
+      expect(persistedProviders.providers.deepseek.apiKeys).toEqual([
+        {
+          id: "key-primary",
+          label: "Primary",
+          apiKey: "probe-deepseek-key",
+          enabled: true,
+        },
+      ]);
       expect(persistedProviders.providers.deepseek.fallbackTextModel).toBe("deepseek-chat");
       expect(persistedProviders.providers.deepseek.models["deepseek-chat"]).toEqual({
         id: "deepseek-chat",
@@ -405,7 +457,14 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
           kind: "api",
           protocol: "openai-compatible",
           baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-          apiKey: "probe-zhipu-key",
+          apiKeys: [
+            {
+              id: "key-primary",
+              label: "Primary",
+              apiKey: "probe-zhipu-key",
+              enabled: true,
+            },
+          ],
           enabled: true,
           fallbackTextModel: "",
           models: [],
@@ -548,9 +607,11 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
     expect(apiSource).not.toContain("/runtime/");
     expect(localSource).not.toContain("/config/");
     expect(localSource).not.toContain("/runtime/");
-    expect(editorSource).toContain("获取模型 / Get Models");
+    expect(editorSource).toContain("获取模型");
     expect(editorSource).toContain("协议类型");
     expect(editorSource).toContain("providerCatalog");
+    expect(editorSource).toContain("添加 key");
+    expect(editorSource).toContain("全部测通");
     expect(editorSource).toContain("手动添加");
     expect(editorSource).not.toContain("Fallback Text Model");
     expect(editorSource).not.toContain("当前 thread model override 不会回写这里");

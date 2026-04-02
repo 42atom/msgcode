@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { existsSync, watch, type FSWatcher } from "node:fs";
-import type { BrowserWindow, WebContents } from "electron";
+import type { BrowserWindow, MenuItemConstructorOptions, Tray as ElectronTray, WebContents } from "electron";
 import { resolveRuntimeEntry } from "../runtime/runtime-entry.js";
 import { buildMissingWorkspaceError } from "../cli/appliance-common.js";
 import { createEnvelope, getWorkspacePath } from "../cli/command-runner.js";
@@ -20,18 +20,26 @@ import {
 import {
   buildDefaultAgentDefaultsConfig,
   buildDefaultProvidersConfig,
+  buildDefaultRuntimeGlobalConfig,
   getAgentDefaultsConfigPath,
   getProvidersConfigPath,
+  getRuntimeGlobalConfigPath,
   readAgentDefaultsConfig,
   readProvidersConfig,
+  readRuntimeGlobalConfig,
+  resolvePrimaryProviderApiKey,
   writeProvidersConfig,
   writeAgentDefaultsConfig,
+  writeRuntimeGlobalConfig,
   type UserAgentDefaultsConfig,
+  type UserProviderKeyRecord,
   type UserProviderRecord,
   type UserProvidersConfig,
+  type UserRuntimeGlobalConfig,
 } from "../config/user-config.js";
 import { getMsgcodeConfigDir } from "../config/config-root.js";
 import { probeRuntimeProvider, type RuntimeProviderProbeResult } from "../capabilities.js";
+import { normalizeChatId } from "../channels/chat-id.js";
 import {
   DEFAULT_WORKSPACE_CONFIG,
   getBranchProvider,
@@ -40,6 +48,14 @@ import {
   WorkspaceConfigMutationError,
   type WorkspaceConfig,
 } from "../config/workspace.js";
+import {
+  deleteRoute,
+  getRoutesFilePathForDisplay,
+  loadRoutes,
+  setRoute,
+  type RouteEntry,
+  type RouteStoreData,
+} from "../routes/store.js";
 import {
   DEFAULT_WORKSPACE_DIRNAME,
   getWorkspaceRootFromEnvOrDefault,
@@ -51,8 +67,13 @@ import {
   getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
+  getPatchSettingsCapabilityPreferencesChannel,
+  getPatchSettingsIdentityChannel,
+  getPatchSettingsChannelsFeishuBindingChannel,
+  getPatchSettingsChannelsFeishuChannel,
   getProbeSettingsProviderChannel,
   getPatchSettingsProvidersChannel,
+  getPatchWorkspaceCapabilityChannel,
   getPatchWorkspaceSettingsChannel,
   getReadWorkspaceSettingsChannel,
   getSendThreadInputChannel,
@@ -61,8 +82,13 @@ import {
   getThreadSurfaceReadChannel,
   getThreadUpdateChannel,
   type PatchGlobalSettingsRequest,
+  type PatchSettingsCapabilityPreferencesRequest,
+  type PatchSettingsIdentityRequest,
+  type PatchSettingsChannelsFeishuBindingRequest,
+  type PatchSettingsChannelsFeishuRequest,
   type ProbeSettingsProviderRequest,
   type PatchSettingsProvidersRequest,
+  type PatchWorkspaceCapabilityRequest,
   type PatchWorkspaceSettingsRequest,
   type CreateThreadRequest,
   type CreateWorkspaceRequest,
@@ -74,7 +100,12 @@ import {
   type SetWorkspaceMemoryEnabledRequest,
 } from "./thread-surface-bridge.js";
 import type { PersistedThreadInput } from "../runtime/thread-input.js";
+import { readSettingsChannelsSurface } from "../runtime/settings-channels-surface.js";
+import { readSettingsIdentitySurface } from "../runtime/settings-identity-surface.js";
 import { readSettingsGlobalSurface } from "../runtime/settings-global-surface.js";
+import { ensureWorkspaceIdentity } from "../runtime/workspace-locator.js";
+import { readWorkspacePeopleSurface } from "../runtime/workspace-people-surface.js";
+import { readWorkspaceCapabilitySurface, saveWorkspaceCapabilityModel } from "../runtime/workspace-capabilities.js";
 
 export interface ElectronRuntimePaths {
   preloadPath: string;
@@ -122,8 +153,160 @@ export function buildMainWindowChromeOptions(platform: NodeJS.Platform = process
   };
 }
 
-export function normalizeSettingsWindowRoute(route?: string): "/settings" | "/settings/workspace" {
-  if (route === "/settings/workspace") {
+export function buildSettingsWindowChromeOptions(_platform: NodeJS.Platform = process.platform): {
+  backgroundColor: string;
+} {
+  return {
+    backgroundColor: "#f3f4f6",
+  };
+}
+
+export function resolveSettingsWindowBounds(): {
+  width: number;
+  height: number;
+  minWidth: number;
+  minHeight: number;
+} {
+  return {
+    width: 1180,
+    height: 820,
+    minWidth: 980,
+    minHeight: 680,
+  };
+}
+
+export interface WindowBoundsLike {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type ElectronDaemonMenuStatus = "starting" | "running" | "error" | "stopped";
+
+export interface ElectronDaemonMenuState {
+  status: ElectronDaemonMenuStatus;
+  detail?: string;
+}
+
+export interface ElectronDaemonMenuHandlers {
+  openWorkbench: () => void;
+  openSettings: () => void;
+  restartDaemon: () => void;
+  stopDaemon: () => void;
+  quitShell: () => void;
+}
+
+//// 主窗启动时固定回主屏，避免外接显示器断开后窗口落在失效坐标
+export function resolvePrimaryDisplayCenteredBounds(
+  workArea: WindowBoundsLike,
+  requested: Pick<WindowBoundsLike, "width" | "height">,
+): WindowBoundsLike {
+  const width = Math.min(requested.width, workArea.width);
+  const height = Math.min(requested.height, workArea.height);
+
+  return {
+    width,
+    height,
+    x: workArea.x + Math.max(0, Math.floor((workArea.width - width) / 2)),
+    y: workArea.y + Math.max(0, Math.floor((workArea.height - height) / 2)),
+  };
+}
+
+export function resolveElectronDaemonStatusLabel(status: ElectronDaemonMenuStatus): string {
+  switch (status) {
+    case "running":
+      return "运行中";
+    case "error":
+      return "异常";
+    case "stopped":
+      return "已停止";
+    default:
+      return "启动中";
+  }
+}
+
+export function normalizeElectronDaemonMenuDetail(detail?: string): string | null {
+  const normalized = detail?.trim();
+  if (!normalized) {
+    return null;
+  }
+  return normalized.length > 96 ? `${normalized.slice(0, 93)}...` : normalized;
+}
+
+export function buildElectronDaemonMenuTemplate(
+  state: ElectronDaemonMenuState,
+  handlers: ElectronDaemonMenuHandlers,
+): MenuItemConstructorOptions[] {
+  const detail = normalizeElectronDaemonMenuDetail(state.detail);
+  return [
+    {
+      label: "打开主窗口",
+      enabled: state.status === "running",
+      click: handlers.openWorkbench,
+    },
+    {
+      label: "打开设置",
+      click: handlers.openSettings,
+    },
+    { type: "separator" },
+    {
+      label: "查看状态",
+      enabled: false,
+    },
+    {
+      label: `状态：${resolveElectronDaemonStatusLabel(state.status)}`,
+      enabled: false,
+    },
+    ...(detail
+      ? [
+          {
+            label: `详情：${detail}`,
+            enabled: false,
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
+    { type: "separator" },
+    {
+      label: "重启 msgcode",
+      click: handlers.restartDaemon,
+    },
+    {
+      label: "停止 msgcode",
+      enabled: state.status !== "stopped",
+      click: handlers.stopDaemon,
+    },
+    { type: "separator" },
+    {
+      label: "退出界面",
+      click: handlers.quitShell,
+    },
+  ];
+}
+
+function buildElectronDaemonTrayImageDataUrl(): string {
+  const svg = [
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\">",
+    "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"3\" fill=\"black\" opacity=\"0.92\"/>",
+    "<rect x=\"5\" y=\"6\" width=\"8\" height=\"1.6\" rx=\"0.8\" fill=\"white\"/>",
+    "<rect x=\"5\" y=\"9\" width=\"8\" height=\"1.6\" rx=\"0.8\" fill=\"white\"/>",
+    "<rect x=\"5\" y=\"12\" width=\"5\" height=\"1.6\" rx=\"0.8\" fill=\"white\"/>",
+    "</svg>",
+  ].join("");
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+export function normalizeSettingsWindowRoute(
+  route?: string,
+): "/settings" | "/settings/capabilities" | "/settings/my-identity" | "/settings/workspace" | "/settings/channels/feishu" | "/settings/channels/telegram" | "/settings/channels/discord" {
+  if (
+    route === "/settings/capabilities"
+    || route === "/settings/my-identity"
+    || route === "/settings/workspace"
+    || route === "/settings/channels/feishu"
+    || route === "/settings/channels/telegram"
+    || route === "/settings/channels/discord"
+  ) {
     return route;
   }
   return "/settings";
@@ -200,6 +383,119 @@ export function buildRendererV2RouteUrl(entryModuleUrl: string, route = "/"): st
     return `http://localhost:5173/#${normalizedRoute}`;
   }
   return `${pathToFileURL(resolveRendererV2BuildPath(entryModuleUrl)).toString()}#${normalizedRoute}`;
+}
+
+export function revealElectronWindow(window: {
+  isMinimized?: () => boolean;
+  restore?: () => void;
+  show: () => void;
+  focus: () => void;
+}): void {
+  if (window.isMinimized?.() === true) {
+    window.restore?.();
+  }
+
+  window.show();
+  window.focus();
+}
+
+export async function loadElectronWindowRoute(window: {
+  once: (event: "ready-to-show", listener: () => void) => void;
+  loadURL: (url: string) => Promise<unknown>;
+  isVisible?: () => boolean;
+  isMinimized?: () => boolean;
+  restore?: () => void;
+  show: () => void;
+  focus: () => void;
+}, url: string): Promise<void> {
+  window.once("ready-to-show", () => {
+    revealElectronWindow(window);
+  });
+
+  await window.loadURL(url);
+
+  if (window.isVisible?.() !== true) {
+    revealElectronWindow(window);
+  }
+}
+
+export async function ensureElectronDaemonReady(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: {
+    platform?: NodeJS.Platform;
+    readLaunchAgentRuntime?: (
+      env: NodeJS.ProcessEnv,
+    ) => Promise<{ status: string; detail?: string }>;
+    restartLaunchAgent?: (
+      env: NodeJS.ProcessEnv,
+    ) => Promise<{ status: string; detail?: string }>;
+    ensureLaunchAgentStarted?: (
+      env: NodeJS.ProcessEnv,
+    ) => Promise<{ status: string; detail?: string }>;
+    readLastDaemonErrorLine?: (
+      env: NodeJS.ProcessEnv,
+    ) => Promise<string | null>;
+    readDaemonReadyState?: () => Promise<{ pid: number } | null>;
+    sleep?: (ms: number) => Promise<void>;
+    readyTimeoutMs?: number;
+  } = {},
+): Promise<void> {
+  const platform = deps.platform ?? process.platform;
+  if (platform !== "darwin") {
+    return;
+  }
+
+  const readRuntime = deps.readLaunchAgentRuntime
+    ?? (await import("../runtime/launchd.js")).readLaunchAgentRuntime;
+  const restartAgent = deps.restartLaunchAgent
+    ?? (await import("../runtime/launchd.js")).restartLaunchAgent;
+  const ensureStarted = deps.ensureLaunchAgentStarted
+    ?? (await import("../runtime/launchd.js")).ensureLaunchAgentStarted;
+  const readLastError = deps.readLastDaemonErrorLine
+    ?? (await import("../runtime/launchd.js")).readLastDaemonErrorLine;
+  const readReadyState = deps.readDaemonReadyState
+    ?? (await import("../runtime/singleton.js")).readDaemonReadyState;
+  const sleep = deps.sleep
+    ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const waitForReady = async (timeoutMs: number): Promise<boolean> => {
+    const readyDeadline = Date.now() + timeoutMs;
+    while (Date.now() < readyDeadline) {
+      const ready = await readReadyState();
+      if (ready?.pid) {
+        return true;
+      }
+      await sleep(150);
+    }
+    return false;
+  };
+
+  const current = await readRuntime(env);
+  if (current.status === "running") {
+    if (await waitForReady(1_000)) {
+      return;
+    }
+
+    const runtime = await restartAgent(env);
+    if (runtime.status !== "running") {
+      throw new Error(`msgcode daemon failed to restart: ${runtime.detail ?? runtime.status}`);
+    }
+  } else {
+    const runtime = await ensureStarted(env);
+    if (runtime.status !== "running") {
+      throw new Error(`msgcode daemon failed to start: ${runtime.detail ?? runtime.status}`);
+    }
+  }
+
+  //// wait until daemon writes explicit ready truth
+  if (await waitForReady(deps.readyTimeoutMs ?? 5_000)) {
+    return;
+  }
+
+  const runtime = await readRuntime(env);
+  const lastError = await readLastError(env);
+  throw new Error(
+    `msgcode daemon failed to become ready: ${lastError ?? runtime.detail ?? runtime.status}`,
+  );
 }
 
 export function buildThreadSurfaceCliCommand(
@@ -304,6 +600,27 @@ interface RunPatchSettingsProvidersDeps {
   writeAgentDefaults?: (config: UserAgentDefaultsConfig) => Promise<void>;
 }
 
+interface RunPatchSettingsChannelsFeishuDeps {
+  readRuntimeGlobal?: () => UserRuntimeGlobalConfig;
+  writeRuntimeGlobal?: (config: UserRuntimeGlobalConfig) => Promise<void>;
+}
+
+interface RunPatchSettingsIdentityDeps {
+  readRuntimeGlobal?: () => UserRuntimeGlobalConfig;
+  writeRuntimeGlobal?: (config: UserRuntimeGlobalConfig) => Promise<void>;
+}
+
+interface RunPatchSettingsCapabilityPreferencesDeps {
+  readAgentDefaults?: () => UserAgentDefaultsConfig;
+  writeAgentDefaults?: (config: UserAgentDefaultsConfig) => Promise<void>;
+}
+
+interface RunPatchSettingsChannelsFeishuBindingDeps {
+  loadRoutes?: () => RouteStoreData;
+  saveRouteEntry?: (chatGuid: string, entry: RouteEntry) => void;
+  removeRouteEntry?: (chatGuid: string) => void;
+}
+
 interface RunProbeSettingsProviderDeps {
   readProviders?: () => Promise<UserProvidersConfig>;
   writeProviders?: (registry: UserProvidersConfig) => Promise<void>;
@@ -342,6 +659,36 @@ export interface SettingsProvidersPatchResult {
 }
 
 export interface SettingsProviderProbeResult extends RuntimeProviderProbeResult {}
+
+export interface SettingsRuntimeGlobalSurfaceFile {
+  path: string;
+  exists: true;
+  source: "runtime_global.json";
+  data: UserRuntimeGlobalConfig;
+}
+
+export interface SettingsRoutesSurfaceFile {
+  path: string;
+  exists: true;
+  source: "routes.json";
+  data: RouteStoreData;
+}
+
+export interface SettingsChannelsFeishuPatchResult {
+  runtimeGlobal: SettingsRuntimeGlobalSurfaceFile;
+}
+
+export interface SettingsIdentityPatchResult {
+  runtimeGlobal: SettingsRuntimeGlobalSurfaceFile;
+}
+
+export interface SettingsCapabilityPreferencesPatchResult {
+  agentDefaults: SettingsAgentDefaultsSurfaceFile;
+}
+
+export interface SettingsChannelsFeishuBindingPatchResult {
+  routes: SettingsRoutesSurfaceFile;
+}
 
 export interface WorkspaceSettingsSurfaceFile {
   path: string;
@@ -558,6 +905,26 @@ function normalizeOptionalTextField(scope: string, value: unknown): string | und
   return value.trim();
 }
 
+function normalizeOptionalStringList(scope: string, value: unknown): string[] | undefined {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`${scope} must be a string[]`);
+  }
+  const normalized: string[] = [];
+  value.forEach((entry, index) => {
+    if (typeof entry !== "string") {
+      throw new Error(`${scope}[${index}] must be a string`);
+    }
+    const trimmed = entry.trim();
+    if (trimmed) {
+      normalized.push(trimmed);
+    }
+  });
+  return normalized;
+}
+
 function resolveRequiredProviderRecord(
   registry: UserProvidersConfig,
   providerId: string,
@@ -681,6 +1048,12 @@ function resolveProviderSeed(
   const baseUrl = typeof providerPatch.baseUrl !== "undefined"
     ? providerPatch.baseUrl
     : catalogEntry?.baseUrl ?? "";
+  const apiKeys = (providerPatch.apiKeys ?? []).map((entry) => ({
+    id: entry.id,
+    label: entry.label ?? entry.id,
+    apiKey: entry.apiKey ?? "",
+    enabled: entry.enabled !== false,
+  }));
 
   return {
     id: providerId,
@@ -688,7 +1061,7 @@ function resolveProviderSeed(
     kind,
     protocol,
     baseUrl,
-    apiKey: typeof providerPatch.apiKey !== "undefined" ? providerPatch.apiKey : "",
+    apiKeys,
     enabled: typeof providerPatch.enabled === "boolean" ? providerPatch.enabled : Boolean(catalogEntry?.builtin),
     fallbackTextModel:
       typeof providerPatch.fallbackTextModel !== "undefined"
@@ -703,6 +1076,14 @@ function mergeProviderRecord(
   providerPatch: NonNullable<PatchSettingsProvidersRequest["provider"]>,
 ): UserProviderRecord {
   const nextKind = providerPatch.kind ?? record.kind;
+  const apiKeys = typeof providerPatch.apiKeys !== "undefined"
+    ? providerPatch.apiKeys.map((entry) => ({
+      id: entry.id,
+      label: entry.label ?? entry.id,
+      apiKey: entry.apiKey ?? "",
+      enabled: entry.enabled !== false,
+    }))
+    : record.apiKeys ?? [];
   return {
     ...record,
     id: record.id,
@@ -710,7 +1091,7 @@ function mergeProviderRecord(
     kind: nextKind,
     protocol: providerPatch.protocol ?? record.protocol,
     baseUrl: typeof providerPatch.baseUrl !== "undefined" ? providerPatch.baseUrl : record.baseUrl,
-    apiKey: typeof providerPatch.apiKey !== "undefined" ? providerPatch.apiKey : record.apiKey,
+    apiKeys,
     enabled: typeof providerPatch.enabled === "boolean" ? providerPatch.enabled : record.enabled,
     fallbackTextModel:
       typeof providerPatch.fallbackTextModel !== "undefined"
@@ -783,6 +1164,39 @@ function normalizeProviderModelsPatch(
   });
 }
 
+function normalizeProviderApiKeysPatch(
+  scope: string,
+  value: unknown,
+): UserProviderKeyRecord[] | undefined {
+  if (typeof value === "undefined") {
+    return undefined;
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`${scope} must be an array`);
+  }
+
+  return value.map((entry, index) => {
+    if (!isPlainObject(entry)) {
+      throw new Error(`${scope}[${index}] must be an object`);
+    }
+    assertAllowedKeys(`${scope}[${index}]`, entry, ["id", "label", "apiKey", "enabled"]);
+    const id = normalizeOptionalTrimmedString(`${scope}[${index}].id`, entry.id);
+    if (!id) {
+      throw new Error(`${scope}[${index}].id must be a non-empty string`);
+    }
+    const label = normalizeOptionalTrimmedString(`${scope}[${index}].label`, entry.label);
+    const apiKey = normalizeOptionalTextField(`${scope}[${index}].apiKey`, entry.apiKey) ?? "";
+    const enabled = normalizeOptionalBoolean(`${scope}[${index}].enabled`, entry.enabled);
+
+    return {
+      id,
+      label: label ?? id,
+      apiKey,
+      enabled: typeof enabled === "boolean" ? enabled : true,
+    };
+  });
+}
+
 export function normalizeSettingsProvidersPatch(
   request: PatchSettingsProvidersRequest,
 ): PatchSettingsProvidersRequest {
@@ -830,7 +1244,7 @@ export function normalizeSettingsProvidersPatch(
       "kind",
       "protocol",
       "baseUrl",
-      "apiKey",
+      "apiKeys",
       "enabled",
       "fallbackTextModel",
       "models",
@@ -874,9 +1288,9 @@ export function normalizeSettingsProvidersPatch(
       hasChanges = true;
     }
 
-    const apiKey = normalizeOptionalTextField("provider.apiKey", request.provider.apiKey);
-    if (typeof apiKey !== "undefined") {
-      providerPatch.apiKey = apiKey;
+    const apiKeys = normalizeProviderApiKeysPatch("provider.apiKeys", request.provider.apiKeys);
+    if (typeof apiKeys !== "undefined") {
+      providerPatch.apiKeys = apiKeys;
       hasChanges = true;
     }
 
@@ -971,6 +1385,7 @@ export function normalizeProbeSettingsProviderRequest(
   assertAllowedKeys("settings provider probe", request, [
     "providerId",
     "provider",
+    "persistModels",
   ]);
 
   const providerId = normalizeOptionalTrimmedString(
@@ -984,6 +1399,13 @@ export function normalizeProbeSettingsProviderRequest(
   const probeRequest: ProbeSettingsProviderRequest = {
     providerId,
   };
+  const persistModels = normalizeOptionalBoolean(
+    "settings provider probe.persistModels",
+    request.persistModels,
+  );
+  if (typeof persistModels === "boolean") {
+    probeRequest.persistModels = persistModels;
+  }
 
   if (typeof request.provider !== "undefined") {
     if (!isPlainObject(request.provider)) {
@@ -995,7 +1417,7 @@ export function normalizeProbeSettingsProviderRequest(
       "kind",
       "protocol",
       "baseUrl",
-      "apiKey",
+      "apiKeys",
       "enabled",
       "fallbackTextModel",
       "models",
@@ -1026,9 +1448,9 @@ export function normalizeProbeSettingsProviderRequest(
     if (typeof baseUrl !== "undefined") {
       providerPatch.baseUrl = baseUrl;
     }
-    const apiKey = normalizeOptionalTextField("provider probe.apiKey", request.provider.apiKey);
-    if (typeof apiKey !== "undefined") {
-      providerPatch.apiKey = apiKey;
+    const apiKeys = normalizeProviderApiKeysPatch("provider probe.apiKeys", request.provider.apiKeys);
+    if (typeof apiKeys !== "undefined") {
+      providerPatch.apiKeys = apiKeys;
     }
     const enabled = normalizeOptionalBoolean("provider probe.enabled", request.provider.enabled);
     if (typeof enabled === "boolean") {
@@ -1041,6 +1463,317 @@ export function normalizeProbeSettingsProviderRequest(
   }
 
   return probeRequest;
+}
+
+export function normalizeSettingsChannelsFeishuPatch(
+  request: PatchSettingsChannelsFeishuRequest,
+): PatchSettingsChannelsFeishuRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Feishu settings patch requires an object request");
+  }
+
+  assertAllowedKeys("feishu settings patch", request, [
+    "enabled",
+    "appId",
+    "appSecret",
+    "encryptKey",
+    "allowAll",
+  ]);
+
+  const patch: PatchSettingsChannelsFeishuRequest = {};
+  let hasChanges = false;
+
+  const enabled = normalizeOptionalBoolean("feishu.enabled", request.enabled);
+  if (typeof enabled === "boolean") {
+    patch.enabled = enabled;
+    hasChanges = true;
+  }
+
+  const appId = normalizeOptionalTextField("feishu.appId", request.appId);
+  if (typeof appId !== "undefined") {
+    patch.appId = appId;
+    hasChanges = true;
+  }
+
+  const appSecret = normalizeOptionalTextField("feishu.appSecret", request.appSecret);
+  if (typeof appSecret !== "undefined") {
+    patch.appSecret = appSecret;
+    hasChanges = true;
+  }
+
+  const encryptKey = normalizeOptionalTextField("feishu.encryptKey", request.encryptKey);
+  if (typeof encryptKey !== "undefined") {
+    patch.encryptKey = encryptKey;
+    hasChanges = true;
+  }
+
+  const allowAll = normalizeOptionalBoolean("feishu.allowAll", request.allowAll);
+  if (typeof allowAll === "boolean") {
+    patch.allowAll = allowAll;
+    hasChanges = true;
+  }
+
+  if (!hasChanges) {
+    throw new Error("Feishu settings patch requires at least one supported field");
+  }
+
+  return patch;
+}
+
+export function normalizeSettingsIdentityPatch(
+  request: PatchSettingsIdentityRequest,
+): PatchSettingsIdentityRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Settings identity patch requires an object request");
+  }
+
+  assertAllowedKeys("settings identity patch", request, ["owner"]);
+
+  if (!isPlainObject(request.owner)) {
+    throw new Error("settings identity patch requires owner object");
+  }
+
+  assertAllowedKeys("settings identity owner", request.owner, ["identifiers", "primaryIds"]);
+
+  const patch: PatchSettingsIdentityRequest = {};
+  const ownerPatch: NonNullable<PatchSettingsIdentityRequest["owner"]> = {};
+  let hasChanges = false;
+
+  const identifiers = normalizeIdentityOwnerIdentifiers(request.owner.identifiers);
+  if (typeof identifiers !== "undefined") {
+    ownerPatch.identifiers = identifiers;
+    hasChanges = true;
+  }
+
+  if (typeof request.owner.primaryIds !== "undefined") {
+    if (!isPlainObject(request.owner.primaryIds)) {
+      throw new Error("owner.primaryIds must be an object");
+    }
+    assertAllowedKeys("owner.primaryIds", request.owner.primaryIds, [
+      "imessage",
+      "feishu",
+      "telegram",
+      "discord",
+    ]);
+    const primaryIds: NonNullable<PatchSettingsIdentityRequest["owner"]>["primaryIds"] = {};
+    const imessage = normalizeOptionalStringList("owner.primaryIds.imessage", request.owner.primaryIds.imessage);
+    if (typeof imessage !== "undefined") {
+      primaryIds.imessage = imessage;
+      hasChanges = true;
+    }
+    const feishu = normalizeOptionalStringList("owner.primaryIds.feishu", request.owner.primaryIds.feishu);
+    if (typeof feishu !== "undefined") {
+      primaryIds.feishu = feishu;
+      hasChanges = true;
+    }
+    const telegram = normalizeOptionalStringList("owner.primaryIds.telegram", request.owner.primaryIds.telegram);
+    if (typeof telegram !== "undefined") {
+      primaryIds.telegram = telegram;
+      hasChanges = true;
+    }
+    const discord = normalizeOptionalStringList("owner.primaryIds.discord", request.owner.primaryIds.discord);
+    if (typeof discord !== "undefined") {
+      primaryIds.discord = discord;
+      hasChanges = true;
+    }
+    if (Object.keys(primaryIds).length > 0) {
+      ownerPatch.primaryIds = primaryIds;
+    }
+  }
+
+  if (!hasChanges) {
+    throw new Error("Settings identity patch requires at least one supported field");
+  }
+
+  patch.owner = ownerPatch;
+  return patch;
+}
+
+export function normalizeSettingsCapabilityPreferencesPatch(
+  request: PatchSettingsCapabilityPreferencesRequest,
+): PatchSettingsCapabilityPreferencesRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Settings capability preferences patch requires an object request");
+  }
+
+  assertAllowedKeys("settings capability preferences patch", request, ["capabilities"]);
+
+  if (!isPlainObject(request.capabilities)) {
+    throw new Error("settings capability preferences patch requires capabilities object");
+  }
+
+  assertAllowedKeys("settings capability preferences", request.capabilities, ["brain", "vision"]);
+
+  const normalizeCandidates = (
+    capabilityId: "brain" | "vision",
+    value: unknown,
+  ): Array<{ providerId: string; modelId: string; enabled: boolean }> => {
+    if (!Array.isArray(value)) {
+      throw new Error(`capabilities.${capabilityId}.candidates 必须是数组`);
+    }
+    const seen = new Set<string>();
+    return value.map((entry, index) => {
+      if (!isPlainObject(entry)) {
+        throw new Error(`capabilities.${capabilityId}.candidates[${index}] 必须是对象`);
+      }
+      assertAllowedKeys(`capabilities.${capabilityId}.candidates[${index}]`, entry, [
+        "providerId",
+        "modelId",
+        "enabled",
+      ]);
+      const providerId = normalizeOptionalTrimmedString(
+        `capabilities.${capabilityId}.candidates[${index}].providerId`,
+        entry.providerId,
+      );
+      const modelId = normalizeOptionalTrimmedString(
+        `capabilities.${capabilityId}.candidates[${index}].modelId`,
+        entry.modelId,
+      );
+      if (!providerId || !modelId) {
+        throw new Error(`capabilities.${capabilityId}.candidates[${index}] 缺少 providerId/modelId`);
+      }
+      const dedupeKey = `${providerId}::${modelId}`;
+      if (seen.has(dedupeKey)) {
+        throw new Error(`capabilities.${capabilityId}.candidates 存在重复候选: ${providerId}/${modelId}`);
+      }
+      seen.add(dedupeKey);
+      return {
+        providerId,
+        modelId,
+        enabled: normalizeOptionalBoolean(
+          `capabilities.${capabilityId}.candidates[${index}].enabled`,
+          entry.enabled,
+        ) ?? true,
+      };
+    });
+  };
+
+  const patch: PatchSettingsCapabilityPreferencesRequest = { capabilities: {} };
+  let hasChanges = false;
+
+  if (typeof request.capabilities.brain !== "undefined") {
+    if (!isPlainObject(request.capabilities.brain)) {
+      throw new Error("capabilities.brain 必须是对象");
+    }
+    assertAllowedKeys("capabilities.brain", request.capabilities.brain, ["candidates"]);
+    patch.capabilities!.brain = {
+      candidates: normalizeCandidates("brain", request.capabilities.brain.candidates),
+    };
+    hasChanges = true;
+  }
+
+  if (typeof request.capabilities.vision !== "undefined") {
+    if (!isPlainObject(request.capabilities.vision)) {
+      throw new Error("capabilities.vision 必须是对象");
+    }
+    assertAllowedKeys("capabilities.vision", request.capabilities.vision, ["candidates"]);
+    patch.capabilities!.vision = {
+      candidates: normalizeCandidates("vision", request.capabilities.vision.candidates),
+    };
+    hasChanges = true;
+  }
+
+  if (!hasChanges) {
+    throw new Error("Settings capability preferences patch requires at least one supported field");
+  }
+
+  return patch;
+}
+
+export function normalizeSettingsChannelsFeishuBindingPatch(
+  request: PatchSettingsChannelsFeishuBindingRequest,
+): PatchSettingsChannelsFeishuBindingRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Feishu binding patch requires an object request");
+  }
+
+  assertAllowedKeys("feishu binding patch", request, [
+    "chatGuid",
+    "workspacePath",
+    "status",
+    "unbind",
+  ]);
+
+  const chatGuid = normalizeOptionalTrimmedString("feishu binding.chatGuid", request.chatGuid);
+  if (!chatGuid) {
+    throw new Error("Feishu binding patch requires a non-empty chatGuid");
+  }
+  if (!chatGuid.startsWith("feishu:")) {
+    throw new Error("Feishu binding patch only accepts feishu:* chatGuid");
+  }
+
+  const patch: PatchSettingsChannelsFeishuBindingRequest = { chatGuid };
+  const unbind = normalizeOptionalBoolean("feishu binding.unbind", request.unbind);
+  if (typeof unbind === "boolean") {
+    patch.unbind = unbind;
+  }
+
+  const workspacePath = normalizeOptionalTrimmedString(
+    "feishu binding.workspacePath",
+    request.workspacePath,
+  );
+  if (typeof workspacePath !== "undefined") {
+    patch.workspacePath = workspacePath;
+  }
+
+  const status = normalizeOptionalEnum("feishu binding.status", request.status, [
+    "active",
+    "paused",
+    "archived",
+  ]) as RouteEntry["status"] | undefined;
+  if (typeof status !== "undefined") {
+    patch.status = status;
+  }
+
+  if (patch.unbind === true) {
+    return patch;
+  }
+
+  if (!patch.workspacePath) {
+    throw new Error("Feishu binding patch requires workspacePath when unbind=false");
+  }
+
+  return patch;
+}
+
+function isIdentityEmailIdentifier(value: string): boolean {
+  return value.includes("@");
+}
+
+function isIdentityPhoneIdentifier(value: string): boolean {
+  return /\d/.test(value) && !isIdentityEmailIdentifier(value);
+}
+
+function normalizeIdentityOwnerIdentifiers(value: unknown): string[] | undefined {
+  const identifiers = normalizeOptionalStringList("owner.identifiers", value);
+  if (typeof identifiers === "undefined") {
+    return undefined;
+  }
+
+  let email: string | undefined;
+  let phone: string | undefined;
+  for (const identifier of identifiers) {
+    if (isIdentityEmailIdentifier(identifier)) {
+      if (email) {
+        throw new Error("owner.identifiers 只允许一个邮箱");
+      }
+      email = identifier;
+      continue;
+    }
+    if (isIdentityPhoneIdentifier(identifier)) {
+      if (phone) {
+        throw new Error("owner.identifiers 只允许一个手机");
+      }
+      phone = identifier;
+      continue;
+    }
+    throw new Error("owner.identifiers 只允许邮箱或手机");
+  }
+
+  return [
+    ...(email ? [email] : []),
+    ...(phone ? [phone] : []),
+  ];
 }
 
 function normalizeWorkspaceConfigString(value: unknown): string {
@@ -1237,6 +1970,53 @@ export function normalizeWorkspaceSettingsPatch(
   return patch;
 }
 
+export function normalizeWorkspaceCapabilityPatch(
+  request: PatchWorkspaceCapabilityRequest,
+): PatchWorkspaceCapabilityRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Workspace capability patch requires an object request");
+  }
+
+  assertAllowedKeys("workspace capability patch", request, [
+    "workspacePath",
+    "capabilityId",
+    "model",
+    "clear",
+  ]);
+
+  const workspacePath = normalizeOptionalTrimmedString(
+    "workspace capability patch.workspacePath",
+    request.workspacePath,
+  );
+  if (!workspacePath) {
+    throw new Error("Workspace capability patch requires a non-empty workspacePath");
+  }
+
+  const capabilityId = normalizeOptionalEnum("workspace capability patch.capabilityId", request.capabilityId, [
+    "brain",
+    "vision",
+    "tts",
+  ]);
+  if (!capabilityId) {
+    throw new Error("Workspace capability patch requires capabilityId");
+  }
+
+  const clear = normalizeOptionalBoolean("workspace capability patch.clear", request.clear) ?? false;
+  const model = normalizeOptionalTrimmedString("workspace capability patch.model", request.model);
+  if (clear && typeof model !== "undefined") {
+    throw new Error("Workspace capability patch cannot provide model together with clear");
+  }
+  if (!clear && typeof model === "undefined") {
+    throw new Error("Workspace capability patch requires model or clear");
+  }
+
+  return {
+    workspacePath,
+    capabilityId,
+    ...(clear ? { clear: true } : { model: model ?? "" }),
+  };
+}
+
 export function bindThreadUpdatePush(
   child: DetachedThreadInputChildLike,
   persisted: PersistedThreadInput,
@@ -1361,9 +2141,50 @@ export async function runThreadSurfaceCommand(
     return await readSettingsGlobalSurface();
   }
 
+  if (request.command === "settings-channels") {
+    return await readSettingsChannelsSurface();
+  }
+
+  if (request.command === "settings-identity") {
+    return await readSettingsIdentitySurface();
+  }
+
   if (request.command === "workspace-tree") {
     const { readWorkspaceTreeSurface } = await import("../runtime/workspace-tree-surface.js");
     return await readWorkspaceTreeSurface();
+  }
+
+  if (request.command === "people") {
+    const startTime = Date.now();
+    const workspacePath = getWorkspacePath(request.workspace);
+    const errors: Diagnostic[] = [];
+    if (!existsSync(workspacePath)) {
+      errors.push(buildMissingWorkspaceError(workspacePath, request.workspace));
+    }
+
+    const { data, warnings } = errors.length === 0
+      ? await readWorkspacePeopleSurface(workspacePath)
+      : {
+          data: {
+            workspacePath,
+            sourceDir: path.join(workspacePath, ".msgcode", "character-identity"),
+            pendingPath: path.join(workspacePath, ".msgcode", "people-pending.json"),
+            counts: { people: 0, pending: 0 },
+            people: [],
+            pending: [],
+          },
+          warnings: [] as Diagnostic[],
+        };
+
+    const status = errors.length > 0 ? "error" : warnings.length > 0 ? "warning" : "pass";
+    return createEnvelope(
+      `msgcode appliance people --workspace ${request.workspace}`,
+      startTime,
+      status,
+      data,
+      warnings,
+      errors,
+    );
   }
 
   if (request.command === "shared") {
@@ -1751,6 +2572,215 @@ export async function runPatchSettingsProviders(
   };
 }
 
+export async function runPatchSettingsChannelsFeishu(
+  request: PatchSettingsChannelsFeishuRequest,
+  deps: RunPatchSettingsChannelsFeishuDeps = {},
+): Promise<SettingsChannelsFeishuPatchResult> {
+  const nextPatch = normalizeSettingsChannelsFeishuPatch(request);
+  const readRuntimeGlobal = deps.readRuntimeGlobal ?? (() => readRuntimeGlobalConfig());
+  const writeRuntimeGlobal = deps.writeRuntimeGlobal ?? writeRuntimeGlobalConfig;
+
+  let runtimeGlobal: UserRuntimeGlobalConfig;
+  try {
+    runtimeGlobal = readRuntimeGlobal();
+  } catch {
+    runtimeGlobal = buildDefaultRuntimeGlobalConfig();
+  }
+
+  //// patch feishu transport truth
+  const enabledSet = new Set(runtimeGlobal.transports.enabled ?? []);
+  const currentFeishu = runtimeGlobal.transports.feishu ?? {};
+  const nextEnabled = nextPatch.enabled ?? enabledSet.has("feishu");
+  if (nextEnabled) {
+    enabledSet.add("feishu");
+  } else {
+    enabledSet.delete("feishu");
+  }
+
+  const nextRuntimeGlobal: UserRuntimeGlobalConfig = {
+    ...runtimeGlobal,
+    transports: {
+      ...runtimeGlobal.transports,
+      enabled: [...enabledSet].sort(),
+      feishu: {
+        ...currentFeishu,
+        ...(typeof nextPatch.appId !== "undefined" ? { appId: nextPatch.appId } : {}),
+        ...(typeof nextPatch.appSecret !== "undefined" ? { appSecret: nextPatch.appSecret } : {}),
+        ...(typeof nextPatch.encryptKey !== "undefined" ? { encryptKey: nextPatch.encryptKey } : {}),
+        ...(typeof nextPatch.allowAll !== "undefined" ? { allowAll: nextPatch.allowAll } : {}),
+      },
+    },
+  };
+
+  await writeRuntimeGlobal(nextRuntimeGlobal);
+
+  return {
+    runtimeGlobal: {
+      path: getRuntimeGlobalConfigPath(),
+      exists: true,
+      source: "runtime_global.json",
+      data: readRuntimeGlobalConfig(),
+    },
+  };
+}
+
+export async function runPatchSettingsIdentity(
+  request: PatchSettingsIdentityRequest,
+  deps: RunPatchSettingsIdentityDeps = {},
+): Promise<SettingsIdentityPatchResult> {
+  const nextPatch = normalizeSettingsIdentityPatch(request);
+  const readRuntimeGlobal = deps.readRuntimeGlobal ?? (() => readRuntimeGlobalConfig());
+  const writeRuntimeGlobal = deps.writeRuntimeGlobal ?? writeRuntimeGlobalConfig;
+
+  let runtimeGlobal: UserRuntimeGlobalConfig;
+  try {
+    runtimeGlobal = readRuntimeGlobal();
+  } catch {
+    runtimeGlobal = buildDefaultRuntimeGlobalConfig();
+  }
+
+  const baseline = buildDefaultRuntimeGlobalConfig();
+  const security = runtimeGlobal.security ?? baseline.security;
+  const owner = security.owner ?? baseline.security.owner;
+  const nextOwner = {
+    ...owner,
+    ...(typeof nextPatch.owner?.identifiers !== "undefined" ? { identifiers: nextPatch.owner.identifiers } : {}),
+    primaryIds: {
+      ...owner.primaryIds,
+      ...(nextPatch.owner?.primaryIds ?? {}),
+    },
+  };
+
+  const nextRuntimeGlobal: UserRuntimeGlobalConfig = {
+    ...runtimeGlobal,
+    security: {
+      ...security,
+      owner: nextOwner,
+    },
+  };
+
+  await writeRuntimeGlobal(nextRuntimeGlobal);
+
+  return {
+    runtimeGlobal: {
+      path: getRuntimeGlobalConfigPath(),
+      exists: true,
+      source: "runtime_global.json",
+      data: readRuntimeGlobalConfig(),
+    },
+  };
+}
+
+export async function runPatchSettingsCapabilityPreferences(
+  request: PatchSettingsCapabilityPreferencesRequest,
+  deps: RunPatchSettingsCapabilityPreferencesDeps = {},
+): Promise<SettingsCapabilityPreferencesPatchResult> {
+  const nextPatch = normalizeSettingsCapabilityPreferencesPatch(request);
+  const readAgentDefaults = deps.readAgentDefaults ?? readAgentDefaultsConfig;
+  const writeAgentDefaults = deps.writeAgentDefaults ?? writeAgentDefaultsConfig;
+
+  const agentDefaults = readAgentDefaults();
+  const nextAgentDefaults: UserAgentDefaultsConfig = {
+    ...agentDefaults,
+    capabilities: {
+      ...(agentDefaults.capabilities ?? buildDefaultAgentDefaultsConfig().capabilities),
+      ...(nextPatch.capabilities?.brain
+        ? {
+            brain: {
+              candidates: (nextPatch.capabilities.brain.candidates ?? []).map((candidate) => ({
+                providerId: candidate.providerId,
+                modelId: candidate.modelId,
+                enabled: candidate.enabled !== false,
+              })),
+            },
+          }
+        : {}),
+      ...(nextPatch.capabilities?.vision
+        ? {
+            vision: {
+              candidates: (nextPatch.capabilities.vision.candidates ?? []).map((candidate) => ({
+                providerId: candidate.providerId,
+                modelId: candidate.modelId,
+                enabled: candidate.enabled !== false,
+              })),
+            },
+          }
+        : {}),
+    },
+  };
+
+  await writeAgentDefaults(nextAgentDefaults);
+
+  return {
+    agentDefaults: {
+      path: getAgentDefaultsConfigPath(),
+      exists: true,
+      source: "agent_defaults.json",
+      data: readAgentDefaultsConfig(),
+    },
+  };
+}
+
+export async function runPatchSettingsChannelsFeishuBinding(
+  request: PatchSettingsChannelsFeishuBindingRequest,
+  deps: RunPatchSettingsChannelsFeishuBindingDeps = {},
+): Promise<SettingsChannelsFeishuBindingPatchResult> {
+  const nextPatch = normalizeSettingsChannelsFeishuBindingPatch(request);
+  const readRouteStore = deps.loadRoutes ?? loadRoutes;
+  const saveRouteEntry = deps.saveRouteEntry ?? setRoute;
+  const removeRouteEntry = deps.removeRouteEntry ?? deleteRoute;
+
+  if (nextPatch.unbind === true) {
+    removeRouteEntry(nextPatch.chatGuid);
+    return {
+      routes: {
+        path: getRoutesFilePathForDisplay(),
+        exists: true,
+        source: "routes.json",
+        data: readRouteStore(),
+      },
+    };
+  }
+
+  const workspacePath = path.resolve(nextPatch.workspacePath!);
+  if (!existsSync(workspacePath)) {
+    throw new Error(`Feishu binding workspace not found: ${workspacePath}`);
+  }
+
+  const workspaceRoot = getWorkspaceRootFromEnvOrDefault();
+  const relativeToRoot = path.relative(workspaceRoot, workspacePath);
+  if (relativeToRoot.startsWith("..") || path.isAbsolute(relativeToRoot)) {
+    throw new Error(`Feishu binding workspace must stay under workspace root: ${workspaceRoot}`);
+  }
+
+  const existingRoute = readRouteStore().routes[nextPatch.chatGuid];
+  const now = new Date().toISOString();
+  const identity = ensureWorkspaceIdentity(workspacePath, existingRoute?.label ?? path.basename(workspacePath));
+
+  //// upsert route truth without touching tk0441 structure
+  saveRouteEntry(nextPatch.chatGuid, {
+    chatGuid: nextPatch.chatGuid,
+    chatId: normalizeChatId(nextPatch.chatGuid),
+    workspacePath,
+    workspaceUid: identity.workspaceUid,
+    label: existingRoute?.label ?? path.basename(workspacePath),
+    botType: existingRoute?.botType ?? "agent-backend",
+    modelClient: existingRoute?.modelClient,
+    status: nextPatch.status ?? existingRoute?.status ?? "active",
+    createdAt: existingRoute?.createdAt ?? now,
+    updatedAt: now,
+  });
+
+  return {
+    routes: {
+      path: getRoutesFilePathForDisplay(),
+      exists: true,
+      source: "routes.json",
+      data: readRouteStore(),
+    },
+  };
+}
+
 export async function runProbeSettingsProvider(
   request: ProbeSettingsProviderRequest,
   deps: RunProbeSettingsProviderDeps = {},
@@ -1764,12 +2794,13 @@ export async function runProbeSettingsProvider(
   const mergedRecord = nextRequest.provider
     ? mergeProviderRecord(record, nextRequest.provider)
     : record;
+  const activeKey = resolvePrimaryProviderApiKey(mergedRecord);
 
   const result = await probeProvider({
     providerId: mergedRecord.id,
     kind: mergedRecord.kind,
     baseUrl: String(mergedRecord.baseUrl ?? "").trim(),
-    apiKey: String(mergedRecord.apiKey ?? "").trim() || undefined,
+    apiKey: activeKey?.apiKey?.trim() || undefined,
     modelsListPath: resolveProviderModelsListPath({
       providerId: mergedRecord.id,
       kind: mergedRecord.kind,
@@ -1778,7 +2809,7 @@ export async function runProbeSettingsProvider(
     }),
   });
 
-  if (result.status === "ok") {
+  if (result.status === "ok" && nextRequest.persistModels === true) {
     const nextProviders: UserProvidersConfig = {
       ...providers,
       providers: {
@@ -1922,13 +2953,36 @@ export async function runPatchWorkspaceSettings(
   return await runReadWorkspaceSettings({ workspacePath });
 }
 
+export async function runPatchWorkspaceCapability(
+  request: PatchWorkspaceCapabilityRequest,
+): Promise<{ data: import("../runtime/workspace-capabilities.js").WorkspaceCapabilitySurfaceData; warnings: Diagnostic[] }> {
+  const nextPatch = normalizeWorkspaceCapabilityPatch(request);
+  const workspacePath = resolveWorkspaceSettingsPath(nextPatch.workspacePath);
+  await saveWorkspaceCapabilityModel(
+    workspacePath,
+    nextPatch.capabilityId,
+    nextPatch.clear ? "" : nextPatch.model ?? "",
+  );
+  return await readWorkspaceCapabilitySurface(workspacePath);
+}
+
 export async function createMainWindow(entryModuleUrl = import.meta.url) {
-  const { BrowserWindow } = await import("electron");
+  const { BrowserWindow, screen } = await import("electron");
   const { preloadPath } = resolveElectronRuntimePaths(entryModuleUrl);
+  const bounds = resolvePrimaryDisplayCenteredBounds(
+    screen.getPrimaryDisplay().workArea,
+    {
+      width: 1440,
+      height: 900,
+    },
+  );
   const window = new BrowserWindow({
     ...buildMainWindowChromeOptions(),
-    width: 1440,
-    height: 900,
+    title: "main",
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
     minWidth: 1100,
     minHeight: 720,
     show: false,
@@ -1937,71 +2991,149 @@ export async function createMainWindow(entryModuleUrl = import.meta.url) {
 
   // renderer-v2 开发模式：指向 Vite dev server
   if (process.env.MSGCODE_RENDERER_V2_DEV === "1") {
-    await window.loadURL(buildRendererV2RouteUrl(entryModuleUrl, "/"));
+    await loadElectronWindowRoute(window, buildRendererV2RouteUrl(entryModuleUrl, "/"));
   } else {
     // 默认：renderer-v2 生产构建
-    await window.loadURL(buildRendererV2RouteUrl(entryModuleUrl, "/"));
+    await loadElectronWindowRoute(window, buildRendererV2RouteUrl(entryModuleUrl, "/"));
   }
 
-  window.once("ready-to-show", () => {
-    window.show();
+  mainWindow = window;
+  window.on("closed", () => {
+    if (mainWindow === window) {
+      mainWindow = null;
+    }
   });
   return window;
 }
 
+let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
+let daemonTray: ElectronTray | null = null;
+let daemonMenuState: ElectronDaemonMenuState = {
+  status: "starting",
+  detail: "等待 daemon ready。",
+};
 
-function isBrowserWindow(owner: BrowserWindow | WebContents): owner is BrowserWindow {
-  return "webContents" in owner;
+function closeMainWorkbenchWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+  }
 }
 
-async function resolveOwnerWindow(owner?: BrowserWindow | WebContents | null): Promise<BrowserWindow | null> {
-  if (!owner) {
-    return null;
+function setElectronDaemonMenuState(nextState: ElectronDaemonMenuState): void {
+  daemonMenuState = nextState;
+}
+
+async function syncElectronDaemonTray(
+  handlers: ElectronDaemonMenuHandlers,
+): Promise<void> {
+  const { Menu, Tray, nativeImage } = await import("electron");
+
+  if (!daemonTray) {
+    const image = nativeImage.createFromDataURL(buildElectronDaemonTrayImageDataUrl());
+    image.setTemplateImage(true);
+    daemonTray = new Tray(image.resize({ width: 18, height: 18 }));
+    daemonTray.setToolTip("msgcode");
   }
-  if (isBrowserWindow(owner)) {
-    return owner;
+
+  daemonTray.setContextMenu(Menu.buildFromTemplate(
+    buildElectronDaemonMenuTemplate(daemonMenuState, handlers),
+  ));
+  daemonTray.setToolTip(`msgcode · ${resolveElectronDaemonStatusLabel(daemonMenuState.status)}`);
+}
+
+async function readElectronDaemonRunningDetail(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string> {
+  const runtime = await (await import("../runtime/launchd.js")).readLaunchAgentRuntime(env);
+  return runtime.pid ? `launchd 已托管运行 (pid=${runtime.pid})` : "launchd 已托管运行";
+}
+
+async function restartElectronDaemon(
+  env: NodeJS.ProcessEnv = process.env,
+  deps: {
+    platform?: NodeJS.Platform;
+    restartLaunchAgent?: (
+      env: NodeJS.ProcessEnv,
+    ) => Promise<{ status: string; detail?: string }>;
+    readLaunchAgentRuntime?: (
+      env: NodeJS.ProcessEnv,
+    ) => Promise<{ status: string; detail?: string }>;
+    readLastDaemonErrorLine?: (
+      env: NodeJS.ProcessEnv,
+    ) => Promise<string | null>;
+    readDaemonReadyState?: () => Promise<{ pid: number } | null>;
+    sleep?: (ms: number) => Promise<void>;
+    readyTimeoutMs?: number;
+  } = {},
+): Promise<void> {
+  const platform = deps.platform ?? process.platform;
+  if (platform !== "darwin") {
+    return;
   }
-  const { BrowserWindow } = await import("electron");
-  return BrowserWindow.fromWebContents(owner);
+
+  const restartAgent = deps.restartLaunchAgent
+    ?? (await import("../runtime/launchd.js")).restartLaunchAgent;
+  const readRuntime = deps.readLaunchAgentRuntime
+    ?? (await import("../runtime/launchd.js")).readLaunchAgentRuntime;
+  const readLastError = deps.readLastDaemonErrorLine
+    ?? (await import("../runtime/launchd.js")).readLastDaemonErrorLine;
+  const readReadyState = deps.readDaemonReadyState
+    ?? (await import("../runtime/singleton.js")).readDaemonReadyState;
+  const sleep = deps.sleep
+    ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  const runtime = await restartAgent(env);
+  if (runtime.status !== "running") {
+    throw new Error(`msgcode daemon failed to restart: ${runtime.detail ?? runtime.status}`);
+  }
+
+  const deadline = Date.now() + (deps.readyTimeoutMs ?? 5_000);
+  while (Date.now() < deadline) {
+    const ready = await readReadyState();
+    if (ready?.pid) {
+      return;
+    }
+    await sleep(150);
+  }
+
+  const current = await readRuntime(env);
+  const lastError = await readLastError(env);
+  throw new Error(
+    `msgcode daemon failed to become ready: ${lastError ?? current.detail ?? current.status}`,
+  );
 }
 
 export async function createSettingsWindow(
   entryModuleUrl = import.meta.url,
-  options: {
-    owner?: BrowserWindow | WebContents | null;
-    route?: string;
-  } = {},
+  route: ReturnType<typeof normalizeSettingsWindowRoute> = "/settings",
 ): Promise<BrowserWindow> {
-  const { BrowserWindow } = await import("electron");
-  const existingWindow = settingsWindow;
-  const route = normalizeSettingsWindowRoute(options.route);
-
-  if (existingWindow && !existingWindow.isDestroyed()) {
-    await existingWindow.loadURL(buildRendererV2RouteUrl(entryModuleUrl, route));
-    existingWindow.focus();
-    return existingWindow;
-  }
-
+  const { BrowserWindow, screen } = await import("electron");
   const { preloadPath } = resolveElectronRuntimePaths(entryModuleUrl);
-  const ownerWindow = await resolveOwnerWindow(options.owner);
+  const size = resolveSettingsWindowBounds();
+  const bounds = resolvePrimaryDisplayCenteredBounds(
+    screen.getPrimaryDisplay().workArea,
+    {
+      width: size.width,
+      height: size.height,
+    },
+  );
   const window = new BrowserWindow({
-    width: 727,
-    height: 664,
-    minWidth: 727,
-    minHeight: 664,
+    ...buildSettingsWindowChromeOptions(),
+    title: "settings",
+    x: bounds.x,
+    y: bounds.y,
+    width: size.width,
+    height: size.height,
+    minWidth: size.minWidth,
+    minHeight: size.minHeight,
     show: false,
-    title: "Settings",
-    backgroundColor: "#ffffff",
-    parent: ownerWindow ?? undefined,
     webPreferences: buildElectronWebPreferences(preloadPath),
   });
 
+  await loadElectronWindowRoute(window, buildRendererV2RouteUrl(entryModuleUrl, route));
+
   settingsWindow = window;
-  await window.loadURL(buildRendererV2RouteUrl(entryModuleUrl, route));
-  window.once("ready-to-show", () => {
-    window.show();
-  });
   window.on("closed", () => {
     if (settingsWindow === window) {
       settingsWindow = null;
@@ -2010,21 +3142,139 @@ export async function createSettingsWindow(
   return window;
 }
 
+export async function openSettingsRoute(
+  entryModuleUrl = import.meta.url,
+  options: {
+    owner?: BrowserWindow | WebContents | null;
+    route?: string;
+  } = {},
+  deps: {
+    getSettingsWindow?: () => BrowserWindow | null;
+    createSettingsWindow?: (
+      route: ReturnType<typeof normalizeSettingsWindowRoute>,
+    ) => Promise<BrowserWindow>;
+  } = {},
+): Promise<BrowserWindow> {
+  const route = normalizeSettingsWindowRoute(options.route);
+  const existingSettingsWindow = deps.getSettingsWindow
+    ? deps.getSettingsWindow()
+    : settingsWindow;
+
+  if (existingSettingsWindow && !existingSettingsWindow.isDestroyed()) {
+    await existingSettingsWindow.loadURL(buildRendererV2RouteUrl(entryModuleUrl, route));
+    revealElectronWindow(existingSettingsWindow);
+    return existingSettingsWindow;
+  }
+
+  const nextWindow = deps.createSettingsWindow
+    ? await deps.createSettingsWindow(route)
+    : await createSettingsWindow(entryModuleUrl, route);
+  revealElectronWindow(nextWindow);
+  return nextWindow;
+}
+
 export async function startElectronRuntime(entryModuleUrl = import.meta.url): Promise<void> {
-  const { app, BrowserWindow, ipcMain } = await import("electron");
+  const { app, BrowserWindow, dialog, ipcMain } = await import("electron");
   applyElectronDebugSwitches(app);
 
-  const openWindow = async (): Promise<void> => {
-    const allWindows = BrowserWindow.getAllWindows();
-    if (allWindows.length > 0) {
-      allWindows[0]?.focus();
+  const openWorkbenchWindow = async (): Promise<void> => {
+    if (daemonMenuState.status !== "running") {
+      return;
+    }
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      revealElectronWindow(mainWindow);
       return;
     }
     await createMainWindow(entryModuleUrl);
   };
 
   await app.whenReady();
-  await ensureElectronGlobalConfigReady();
+
+  const trayHandlers: ElectronDaemonMenuHandlers = {
+    openWorkbench: () => {
+      void openWorkbenchWindow();
+    },
+    openSettings: () => {
+      void openSettingsRoute(entryModuleUrl, { route: "/settings" });
+    },
+    restartDaemon: () => {
+      void (async () => {
+        closeMainWorkbenchWindow();
+        setElectronDaemonMenuState({
+          status: "starting",
+          detail: "正在重启 msgcode…",
+        });
+        await syncElectronDaemonTray(trayHandlers);
+
+        try {
+          await restartElectronDaemon(process.env);
+          setElectronDaemonMenuState({
+            status: "running",
+            detail: await readElectronDaemonRunningDetail(process.env),
+          });
+          await syncElectronDaemonTray(trayHandlers);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          setElectronDaemonMenuState({
+            status: "error",
+            detail: message,
+          });
+          await syncElectronDaemonTray(trayHandlers);
+          dialog.showErrorBox("msgcode 重启失败", message);
+        }
+      })();
+    },
+    stopDaemon: () => {
+      void (async () => {
+        closeMainWorkbenchWindow();
+        try {
+          await (await import("../runtime/launchd.js")).stopLaunchAgent(process.env);
+          setElectronDaemonMenuState({
+            status: "stopped",
+            detail: "daemon 已停止。",
+          });
+          await syncElectronDaemonTray(trayHandlers);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          setElectronDaemonMenuState({
+            status: "error",
+            detail: message,
+          });
+          await syncElectronDaemonTray(trayHandlers);
+          dialog.showErrorBox("msgcode 停止失败", message);
+        }
+      })();
+    },
+    quitShell: () => {
+      app.quit();
+    },
+  };
+
+  await syncElectronDaemonTray(trayHandlers);
+
+  try {
+    await ensureElectronGlobalConfigReady();
+    setElectronDaemonMenuState({
+      status: "starting",
+      detail: "正在等待 daemon ready…",
+    });
+    await syncElectronDaemonTray(trayHandlers);
+    await ensureElectronDaemonReady(process.env);
+    setElectronDaemonMenuState({
+      status: "running",
+      detail: await readElectronDaemonRunningDetail(process.env),
+    });
+    await syncElectronDaemonTray(trayHandlers);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    setElectronDaemonMenuState({
+      status: "error",
+      detail: message,
+    });
+    await syncElectronDaemonTray(trayHandlers);
+    dialog.showErrorBox("msgcode 启动失败", message);
+  }
+
   ipcMain.handle(getThreadSurfaceReadChannel(), async (_event, request: ThreadSurfaceRunCommandRequest) => {
     return await runThreadSurfaceCommand(request);
   });
@@ -2042,7 +3292,7 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
     await runShowPathInFinder(request);
   });
   ipcMain.handle(getOpenSettingsWindowChannel(), async (event, request?: OpenSettingsWindowRequest) => {
-    await createSettingsWindow(entryModuleUrl, {
+    await openSettingsRoute(entryModuleUrl, {
       owner: event.sender,
       route: request?.route,
     });
@@ -2065,16 +3315,42 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   ipcMain.handle(getProbeSettingsProviderChannel(), async (_event, request: ProbeSettingsProviderRequest) => {
     return await runProbeSettingsProvider(request);
   });
+  ipcMain.handle(getPatchSettingsChannelsFeishuChannel(), async (_event, request: PatchSettingsChannelsFeishuRequest) => {
+    return await runPatchSettingsChannelsFeishu(request);
+  });
+  ipcMain.handle(getPatchSettingsIdentityChannel(), async (_event, request: PatchSettingsIdentityRequest) => {
+    return await runPatchSettingsIdentity(request);
+  });
+  ipcMain.handle(getPatchSettingsCapabilityPreferencesChannel(), async (_event, request: PatchSettingsCapabilityPreferencesRequest) => {
+    return await runPatchSettingsCapabilityPreferences(request);
+  });
+  ipcMain.handle(getPatchSettingsChannelsFeishuBindingChannel(), async (_event, request: PatchSettingsChannelsFeishuBindingRequest) => {
+    return await runPatchSettingsChannelsFeishuBinding(request);
+  });
   ipcMain.handle(getReadWorkspaceSettingsChannel(), async (_event, request: ReadWorkspaceSettingsRequest) => {
     return await runReadWorkspaceSettings(request);
   });
   ipcMain.handle(getPatchWorkspaceSettingsChannel(), async (_event, request: PatchWorkspaceSettingsRequest) => {
     return await runPatchWorkspaceSettings(request);
   });
-  await openWindow();
+  ipcMain.handle(getPatchWorkspaceCapabilityChannel(), async (_event, request: PatchWorkspaceCapabilityRequest) => {
+    return await runPatchWorkspaceCapability(request);
+  });
+  if (daemonMenuState.status === "running") {
+    await openWorkbenchWindow();
+  }
 
   app.on("activate", () => {
-    void openWindow();
+    if (BrowserWindow.getAllWindows().length > 0) {
+      const window = mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow
+        : BrowserWindow.getAllWindows()[0];
+      if (window) {
+        revealElectronWindow(window);
+      }
+      return;
+    }
+    void openWorkbenchWindow();
   });
 
   app.on("window-all-closed", () => {
@@ -2084,6 +3360,20 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   });
 }
 
-if (typeof process.versions.electron === "string" && process.argv[1]?.endsWith("main.js")) {
+export function shouldAutoStartElectronRuntime(
+  env: NodeJS.ProcessEnv = process.env,
+  argv: readonly string[] = process.argv,
+  versions: NodeJS.ProcessVersions = process.versions,
+): boolean {
+  if (typeof versions.electron !== "string") {
+    return false;
+  }
+  if (env.MSGCODE_ELECTRON_MAIN_ENTRY?.trim() === "1") {
+    return true;
+  }
+  return argv[1]?.endsWith("main.js") === true;
+}
+
+if (shouldAutoStartElectronRuntime()) {
   void startElectronRuntime();
 }

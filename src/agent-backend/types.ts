@@ -21,6 +21,13 @@ import type { ToolName } from "../tools/types.js";
  */
 export type AgentBackendId = "local-openai" | "openai" | "minimax" | "deepseek";
 
+export interface AgentBackendRuntimeKey {
+    id: string;
+    label: string;
+    apiKey: string;
+    enabled: boolean;
+}
+
 /**
  * 后端运行时配置
  */
@@ -28,6 +35,8 @@ export interface AgentBackendRuntime {
     id: AgentBackendId;
     providerId: string;
     baseUrl: string;
+    apiKeys?: AgentBackendRuntimeKey[];
+    activeApiKeyId?: string;
     apiKey?: string;
     model?: string;
     timeoutMs: number;

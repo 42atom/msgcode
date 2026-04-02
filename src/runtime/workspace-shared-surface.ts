@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import type { Diagnostic } from "../memory/types.js";
 import { getVersionInfo } from "../version.js";
-import { runAllProbes } from "../probe/index.js";
 import { readWorkspaceCapabilitySurface, type WorkspaceCapabilitySurfaceData } from "./workspace-capabilities.js";
 import { readWorkspaceNeighborSurface, type WorkspaceNeighborSurfaceData } from "./workspace-neighbor.js";
 import { readWorkspacePackRegistry, type WorkspacePackSurfaceData } from "./workspace-packs.js";
@@ -169,24 +168,48 @@ async function readOrgCard(
 }
 
 async function readRuntimeSurface(): Promise<WorkspaceHallSurfaceData["runtime"]> {
-  const report = await runAllProbes();
   const versionInfo = getVersionInfo();
-  return {
+  const base = {
     appVersion: versionInfo.appVersion,
     configPath: versionInfo.configPath,
     logPath: path.join(os.homedir(), ".config/msgcode/log/msgcode.log"),
-    summary: {
-      status: report.summary.status,
-      warnings: report.summary.warnings,
-      errors: report.summary.errors,
-    },
-    categories: Object.entries(report.categories).map(([key, category]) => ({
-      key,
-      name: category.name,
-      status: category.status,
-      message: category.probes[0]?.message ?? "",
-    })),
   };
+
+  try {
+    const { runAllProbes } = await import("../probe/index.js");
+    const report = await runAllProbes();
+    return {
+      ...base,
+      summary: {
+        status: report.summary.status,
+        warnings: report.summary.warnings,
+        errors: report.summary.errors,
+      },
+      categories: Object.entries(report.categories).map(([key, category]) => ({
+        key,
+        name: category.name,
+        status: category.status,
+        message: category.probes[0]?.message ?? "",
+      })),
+    };
+  } catch (error) {
+    return {
+      ...base,
+      summary: {
+        status: "error",
+        warnings: 0,
+        errors: 1,
+      },
+      categories: [
+        {
+          key: "runtime",
+          name: "运行时",
+          status: "error",
+          message: error instanceof Error ? error.message : String(error),
+        },
+      ],
+    };
+  }
 }
 
 async function readSitesRegistry(

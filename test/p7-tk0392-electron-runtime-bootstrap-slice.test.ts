@@ -1,15 +1,21 @@
 import { describe, expect, it } from "bun:test";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   createThreadSurfaceIpcWhitelist,
   installThreadSurfaceBridge,
   buildBootstrapPreloadModuleUrl,
 } from "../src/electron/preload.cts";
 import {
+  buildElectronDaemonMenuTemplate,
   buildElectronWebPreferences,
   buildMainWindowChromeOptions,
+  buildSettingsWindowChromeOptions,
+  resolveElectronDaemonStatusLabel,
+  resolvePrimaryDisplayCenteredBounds,
   applyElectronDebugSwitches,
   bindThreadUpdatePush,
   resolveElectronCliNodePath,
@@ -17,9 +23,18 @@ import {
   resolveElectronRemoteDebugPort,
   resolveElectronRuntimePaths,
   resolveRendererV2BuildPath,
+  loadElectronWindowRoute,
+  revealElectronWindow,
+  ensureElectronDaemonReady,
+  ensureElectronGlobalConfigReady,
+  openSettingsRoute,
+  runCreateThread,
+  runCreateWorkspace,
+  runThreadSurfaceCommand,
   runSendThreadInput,
   runSetWorkspaceMemoryEnabled,
   runShowPathInFinder,
+  shouldAutoStartElectronRuntime,
 } from "../src/electron/main.js";
 import {
   getCreateThreadChannel,
@@ -60,6 +75,109 @@ describe("electron runtime bootstrap slice", () => {
     process.env.MSGCODE_RENDERER_V2_DEV = originalDev;
   });
 
+  it("builds a minimal menubar daemon control menu with explicit lifecycle actions", () => {
+    const template = buildElectronDaemonMenuTemplate({
+      status: "error",
+      detail: "providers.json 缺少 lmstudio.baseUrl",
+    }, {
+      openWorkbench() {},
+      openSettings() {},
+      restartDaemon() {},
+      stopDaemon() {},
+      quitShell() {},
+    });
+
+    expect(template.map((item) => item.type === "separator" ? "---" : item.label)).toEqual([
+      "打开主窗口",
+      "打开设置",
+      "---",
+      "查看状态",
+      "状态：异常",
+      "详情：providers.json 缺少 lmstudio.baseUrl",
+      "---",
+      "重启 msgcode",
+      "停止 msgcode",
+      "---",
+      "退出界面",
+    ]);
+    expect(template[0]?.enabled).toBe(false);
+    expect(template[1]?.enabled).toBeUndefined();
+    expect(template[3]?.enabled).toBe(false);
+  });
+
+  it("uses daemon ready as the only condition for enabling open workbench from the menubar", () => {
+    const starting = buildElectronDaemonMenuTemplate({
+      status: "starting",
+      detail: "正在等待 daemon ready…",
+    }, {
+      openWorkbench() {},
+      openSettings() {},
+      restartDaemon() {},
+      stopDaemon() {},
+      quitShell() {},
+    });
+    const running = buildElectronDaemonMenuTemplate({
+      status: "running",
+      detail: "launchd 已托管运行",
+    }, {
+      openWorkbench() {},
+      openSettings() {},
+      restartDaemon() {},
+      stopDaemon() {},
+      quitShell() {},
+    });
+
+    expect(starting[0]?.enabled).toBe(false);
+    expect(running[0]?.enabled).toBe(true);
+    expect(resolveElectronDaemonStatusLabel("starting")).toBe("启动中");
+    expect(resolveElectronDaemonStatusLabel("running")).toBe("运行中");
+    expect(resolveElectronDaemonStatusLabel("error")).toBe("异常");
+    expect(resolveElectronDaemonStatusLabel("stopped")).toBe("已停止");
+  });
+
+  it("opens Settings in a dedicated Electron window and keeps it reusable", async () => {
+    const loads: string[] = [];
+    const revealCalls: string[] = [];
+    const settingsWindow = {
+      isDestroyed() {
+        return false;
+      },
+      isMinimized() {
+        return false;
+      },
+      async loadURL(url: string) {
+        loads.push(url);
+      },
+      show() {
+        revealCalls.push("show");
+      },
+      focus() {
+        revealCalls.push("focus");
+      },
+    };
+    let createdCount = 0;
+
+    const result = await openSettingsRoute("file:///tmp/msgcode/dist/electron/main.js", {
+      route: "/settings/channels/feishu",
+    }, {
+      getSettingsWindow: () => null,
+      createSettingsWindow: async (route) => {
+        createdCount += 1;
+        await settingsWindow.loadURL(
+          `file:///tmp/msgcode/dist/renderer-v2/build/index.html#${route}`,
+        );
+        return settingsWindow as never;
+      },
+    });
+
+    expect(result).toBe(settingsWindow);
+    expect(createdCount).toBe(1);
+    expect(loads).toEqual([
+      "file:///tmp/msgcode/dist/renderer-v2/build/index.html#/settings/channels/feishu",
+    ]);
+    expect(revealCalls).toEqual(["show", "focus"]);
+  });
+
   it("keeps root build scripts aligned with the renderer-v2 production contract", () => {
     const packageJsonPath = path.join(process.cwd(), "package.json");
     const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, "utf8")) as {
@@ -93,6 +211,37 @@ describe("electron runtime bootstrap slice", () => {
     expect(appended).toEqual([
       { name: "remote-debugging-port", value: "9222" },
     ]);
+  });
+
+  it("auto-starts electron runtime for packaged bootstrap or dev main entry only", () => {
+    expect(shouldAutoStartElectronRuntime(
+      {
+        MSGCODE_ELECTRON_MAIN_ENTRY: "1",
+      } as NodeJS.ProcessEnv,
+      ["/Applications/MsgCode.app/Contents/MacOS/Electron"],
+      {
+        ...process.versions,
+        electron: "35.1.0",
+      },
+    )).toBe(true);
+
+    expect(shouldAutoStartElectronRuntime(
+      {} as NodeJS.ProcessEnv,
+      ["/Applications/Electron.app/Contents/MacOS/Electron", "/tmp/msgcode/dist/electron/main.js"],
+      {
+        ...process.versions,
+        electron: "35.1.0",
+      },
+    )).toBe(true);
+
+    expect(shouldAutoStartElectronRuntime(
+      {} as NodeJS.ProcessEnv,
+      [process.execPath, "/tmp/msgcode/dist/electron/bootstrap.mjs"],
+      {
+        ...process.versions,
+        electron: "35.1.0",
+      },
+    )).toBe(false);
   });
 
   it("prefers bundled or npm-provided node binaries for Electron CLI bridges", () => {
@@ -191,6 +340,474 @@ describe("electron runtime bootstrap slice", () => {
     });
   });
 
+  it("reveals minimized Electron windows by restore/show/focus", () => {
+    const calls: string[] = [];
+    revealElectronWindow({
+      isMinimized() {
+        return true;
+      },
+      restore() {
+        calls.push("restore");
+      },
+      show() {
+        calls.push("show");
+      },
+      focus() {
+        calls.push("focus");
+      },
+    });
+
+    expect(calls).toEqual(["restore", "show", "focus"]);
+  });
+
+  it("reveals normal Electron windows by show/focus without restore", () => {
+    const calls: string[] = [];
+    revealElectronWindow({
+      isMinimized() {
+        return false;
+      },
+      restore() {
+        calls.push("restore");
+      },
+      show() {
+        calls.push("show");
+      },
+      focus() {
+        calls.push("focus");
+      },
+    });
+
+    expect(calls).toEqual(["show", "focus"]);
+  });
+
+  it("attaches ready-to-show before loadURL so windows become visible when the event fires during navigation", async () => {
+    const calls: string[] = [];
+    let visible = false;
+    let readyToShowListener: (() => void) | null = null;
+
+    await loadElectronWindowRoute({
+      once(event, listener) {
+        calls.push(`once:${event}`);
+        readyToShowListener = listener;
+      },
+      async loadURL() {
+        calls.push("loadURL");
+        readyToShowListener?.();
+      },
+      isVisible() {
+        return visible;
+      },
+      show() {
+        visible = true;
+        calls.push("show");
+      },
+      focus() {
+        calls.push("focus");
+      },
+    }, "file:///tmp/msgcode/dist/renderer-v2/build/index.html#/");
+
+    expect(calls).toEqual(["once:ready-to-show", "loadURL", "show", "focus"]);
+  });
+
+  it("reveals Electron windows after load when ready-to-show never fires", async () => {
+    const calls: string[] = [];
+
+    await loadElectronWindowRoute({
+      once(event) {
+        calls.push(`once:${event}`);
+      },
+      async loadURL() {
+        calls.push("loadURL");
+      },
+      isVisible() {
+        return false;
+      },
+      show() {
+        calls.push("show");
+      },
+      focus() {
+        calls.push("focus");
+      },
+    }, "file:///tmp/msgcode/dist/renderer-v2/build/index.html#/");
+
+    expect(calls).toEqual(["once:ready-to-show", "loadURL", "show", "focus"]);
+  });
+
+  it("reads settings surface locally instead of shelling out through CLI", async () => {
+    const result = await runThreadSurfaceCommand({ command: "settings" });
+    expect(result).toHaveProperty("data.settings");
+    expect(result).toHaveProperty("data.providers");
+    expect(result).toHaveProperty("data.agentDefaults");
+  });
+
+  it("reads workspace-tree locally from structured config without touching runtime config.ts", async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-workspace-tree-"));
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-workspace-tree-data-"));
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-workspaces-"));
+    const previousConfigDir = process.env.MSGCODE_CONFIG_DIR;
+    const previousDataDir = process.env.MSGCODE_DATA_DIR;
+
+    try {
+      process.env.MSGCODE_CONFIG_DIR = configDir;
+      process.env.MSGCODE_DATA_DIR = dataDir;
+      await ensureElectronGlobalConfigReady(process.env);
+
+      const runtimeGlobalPath = path.join(configDir, "runtime_global.json");
+      const runtimeGlobal = JSON.parse(fs.readFileSync(runtimeGlobalPath, "utf8")) as {
+        workspace: { root?: string };
+      };
+      runtimeGlobal.workspace.root = workspaceRoot;
+      fs.writeFileSync(runtimeGlobalPath, `${JSON.stringify(runtimeGlobal, null, 2)}\n`, "utf8");
+
+      const result = await runThreadSurfaceCommand({ command: "workspace-tree" }) as {
+        data: { workspaceRoot: string; workspaces: unknown[] };
+      };
+      expect(result.data.workspaceRoot).toBe(workspaceRoot);
+      expect(result.data.workspaces).toEqual([]);
+    } finally {
+      if (typeof previousConfigDir === "string") {
+        process.env.MSGCODE_CONFIG_DIR = previousConfigDir;
+      } else {
+        delete process.env.MSGCODE_CONFIG_DIR;
+      }
+      if (typeof previousDataDir === "string") {
+        process.env.MSGCODE_DATA_DIR = previousDataDir;
+      } else {
+        delete process.env.MSGCODE_DATA_DIR;
+      }
+      fs.rmSync(configDir, { recursive: true, force: true });
+      fs.rmSync(dataDir, { recursive: true, force: true });
+      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("reads shared and thread surfaces locally without shelling through whitelist-gated CLI", async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-shared-"));
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-shared-data-"));
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-workspaces-"));
+    const previousConfigDir = process.env.MSGCODE_CONFIG_DIR;
+    const previousDataDir = process.env.MSGCODE_DATA_DIR;
+
+    try {
+      process.env.MSGCODE_CONFIG_DIR = configDir;
+      process.env.MSGCODE_DATA_DIR = dataDir;
+      await ensureElectronGlobalConfigReady(process.env);
+
+      const runtimeGlobalPath = path.join(configDir, "runtime_global.json");
+      const runtimeGlobal = JSON.parse(fs.readFileSync(runtimeGlobalPath, "utf8")) as {
+        workspace: { root?: string };
+      };
+      runtimeGlobal.workspace.root = workspaceRoot;
+      fs.writeFileSync(runtimeGlobalPath, `${JSON.stringify(runtimeGlobal, null, 2)}\n`, "utf8");
+
+      const workspace = await runCreateWorkspace({ name: "workspace-1" }) as {
+        name: string;
+        path: string;
+      };
+      const thread = await runCreateThread({ workspacePath: workspace.path }) as {
+        threadId: string;
+      };
+
+      const shared = await runThreadSurfaceCommand({
+        command: "shared",
+        workspace: workspace.name,
+      }) as {
+        data: { workspacePath: string };
+      };
+      expect(shared.data.workspacePath).toBe(workspace.path);
+
+      const detail = await runThreadSurfaceCommand({
+        command: "thread",
+        workspace: workspace.name,
+        threadId: thread.threadId,
+      }) as {
+        data: { thread: { threadId: string } | null };
+      };
+      expect(detail.data.thread?.threadId).toBe(thread.threadId);
+    } finally {
+      if (typeof previousConfigDir === "string") {
+        process.env.MSGCODE_CONFIG_DIR = previousConfigDir;
+      } else {
+        delete process.env.MSGCODE_CONFIG_DIR;
+      }
+      if (typeof previousDataDir === "string") {
+        process.env.MSGCODE_DATA_DIR = previousDataDir;
+      } else {
+        delete process.env.MSGCODE_DATA_DIR;
+      }
+      fs.rmSync(configDir, { recursive: true, force: true });
+      fs.rmSync(dataDir, { recursive: true, force: true });
+      fs.rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("boots electron shell imports without structured config files on disk", () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-config-"));
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-data-"));
+    const moduleUrl = pathToFileURL(path.join(process.cwd(), "src", "electron", "main.js")).toString();
+
+    try {
+      const output = execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `await import(${JSON.stringify(moduleUrl)}); console.log("ok");`,
+        ],
+        {
+          env: {
+            ...process.env,
+            MSGCODE_CONFIG_DIR: configDir,
+            MSGCODE_DATA_DIR: dataDir,
+          },
+          encoding: "utf8",
+        },
+      );
+
+      expect(output.trim()).toBe("ok");
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("creates structured config files before the electron shell opens settings surfaces", async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-first-run-"));
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-first-run-data-"));
+
+    try {
+      await ensureElectronGlobalConfigReady({
+        ...process.env,
+        MSGCODE_CONFIG_DIR: configDir,
+        MSGCODE_DATA_DIR: dataDir,
+      } as NodeJS.ProcessEnv);
+
+      expect(fs.existsSync(path.join(configDir, "providers.json"))).toBe(true);
+      expect(fs.existsSync(path.join(configDir, "agent_defaults.json"))).toBe(true);
+      expect(fs.existsSync(path.join(configDir, "runtime_global.json"))).toBe(true);
+      const runtimeGlobal = JSON.parse(
+        fs.readFileSync(path.join(configDir, "runtime_global.json"), "utf8"),
+      ) as {
+        transports?: { enabled?: string[] };
+      };
+      expect(runtimeGlobal.transports?.enabled ?? []).toEqual([]);
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps existing providers.json truth untouched during electron first-run bootstrap", async () => {
+    const configDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-legacy-providers-"));
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-electron-legacy-providers-data-"));
+    const legacyPayload = {
+      version: 1,
+      updatedAtMs: 0,
+      providers: {
+        lmstudio: {
+          id: "lmstudio",
+          kind: "local",
+          type: "lmstudio",
+          label: "LM Studio",
+          enabled: true,
+          connection: {
+            baseUrl: "http://127.0.0.1:1234",
+          },
+          auth: {
+            apiKey: "",
+          },
+          models: {},
+        },
+      },
+    };
+
+    try {
+      fs.writeFileSync(path.join(configDir, "providers.json"), `${JSON.stringify(legacyPayload, null, 2)}\n`, "utf8");
+
+      await ensureElectronGlobalConfigReady({
+        ...process.env,
+        MSGCODE_CONFIG_DIR: configDir,
+        MSGCODE_DATA_DIR: dataDir,
+      } as NodeJS.ProcessEnv);
+
+      const providers = JSON.parse(
+        fs.readFileSync(path.join(configDir, "providers.json"), "utf8"),
+      );
+
+      expect(providers).toEqual(legacyPayload);
+    } finally {
+      fs.rmSync(configDir, { recursive: true, force: true });
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reuses the macOS daemon when launchd is already running and ready", async () => {
+    const calls: string[] = [];
+
+    await ensureElectronDaemonReady({} as NodeJS.ProcessEnv, {
+      platform: "darwin",
+      async readLaunchAgentRuntime() {
+        calls.push("read");
+        return { status: "running" };
+      },
+      async restartLaunchAgent() {
+        calls.push("restart");
+        return { status: "running" };
+      },
+      async ensureLaunchAgentStarted() {
+        calls.push("start");
+        return { status: "running" };
+      },
+      async readDaemonReadyState() {
+        calls.push("ready");
+        return { pid: 42 };
+      },
+      async readLastDaemonErrorLine() {
+        calls.push("error");
+        return null;
+      },
+      async sleep() {
+        calls.push("sleep");
+      },
+    });
+
+    expect(calls).toEqual(["read", "ready"]);
+  });
+
+  it("restarts the macOS daemon when launchd is running and backend stays unready through the grace window", async () => {
+    const calls: string[] = [];
+    const readyStates = [null, null, { pid: 42 }];
+    let nowMs = 0;
+    const originalNow = Date.now;
+    Date.now = () => nowMs;
+
+    try {
+      await ensureElectronDaemonReady({} as NodeJS.ProcessEnv, {
+        platform: "darwin",
+        async readLaunchAgentRuntime() {
+          calls.push("read");
+          return { status: "running" };
+        },
+        async restartLaunchAgent() {
+          calls.push("restart");
+          return { status: "running" };
+        },
+        async ensureLaunchAgentStarted() {
+          calls.push("start");
+          return { status: "running" };
+        },
+        async readDaemonReadyState() {
+          calls.push("ready");
+          return readyStates.shift() ?? null;
+        },
+        async readLastDaemonErrorLine() {
+          calls.push("error");
+          return null;
+        },
+        async sleep() {
+          calls.push("sleep");
+          nowMs += 600;
+        },
+      });
+    } finally {
+      Date.now = originalNow;
+    }
+
+    expect(calls).toEqual([
+      "read",
+      "ready",
+      "sleep",
+      "ready",
+      "sleep",
+      "restart",
+      "ready",
+    ]);
+  });
+
+  it("starts the macOS daemon when electron shell boots and launchd is not yet running", async () => {
+    const calls: string[] = [];
+
+    await ensureElectronDaemonReady({} as NodeJS.ProcessEnv, {
+      platform: "darwin",
+      async readLaunchAgentRuntime() {
+        calls.push("read");
+        return { status: "stopped" };
+      },
+      async restartLaunchAgent() {
+        calls.push("restart");
+        return { status: "running" };
+      },
+      async ensureLaunchAgentStarted() {
+        calls.push("start");
+        return { status: "running" };
+      },
+      async readDaemonReadyState() {
+        calls.push("ready");
+        return { pid: 88 };
+      },
+      async readLastDaemonErrorLine() {
+        calls.push("error");
+        return null;
+      },
+    });
+
+    expect(calls).toEqual(["read", "start", "ready"]);
+  });
+
+  it("fails loudly when electron cannot bring up the macOS daemon", async () => {
+    let nowMs = 0;
+    const originalNow = Date.now;
+    Date.now = () => nowMs;
+
+    try {
+      await expect(ensureElectronDaemonReady({} as NodeJS.ProcessEnv, {
+        platform: "darwin",
+        async readLaunchAgentRuntime() {
+          return { status: "running" };
+        },
+        async restartLaunchAgent() {
+          return { status: "stopped", detail: "launchctl kickstart failed" };
+        },
+        async ensureLaunchAgentStarted() {
+          return { status: "stopped", detail: "launchctl bootstrap failed" };
+        },
+        async readDaemonReadyState() {
+          return null;
+        },
+        async sleep() {
+          nowMs += 600;
+        },
+        readyTimeoutMs: 1,
+      })).rejects.toThrow("msgcode daemon failed to restart: launchctl kickstart failed");
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  it("fails loudly when launchd is running but daemon never becomes ready", async () => {
+    await expect(ensureElectronDaemonReady({} as NodeJS.ProcessEnv, {
+      platform: "darwin",
+      async readLaunchAgentRuntime() {
+        return { status: "running", detail: "running" };
+      },
+      async restartLaunchAgent() {
+        return { status: "running" };
+      },
+      async ensureLaunchAgentStarted() {
+        return { status: "running" };
+      },
+      async readDaemonReadyState() {
+        return null;
+      },
+      async readLastDaemonErrorLine() {
+        return "providers.json 缺少 lmstudio.baseUrl";
+      },
+      async sleep() {
+        // no-op
+      },
+      readyTimeoutMs: 1,
+    })).rejects.toThrow("msgcode daemon failed to become ready: providers.json 缺少 lmstudio.baseUrl");
+  });
+
   it("uses macOS hiddenInset chrome for the main workbench window", () => {
     expect(buildMainWindowChromeOptions("darwin")).toEqual({
       backgroundColor: "#f3f4f6",
@@ -202,18 +819,41 @@ describe("electron runtime bootstrap slice", () => {
     });
   });
 
-  it("persists user turn before spawning a detached thread-input child", async () => {
+  it("keeps the Settings window on the system titlebar instead of hiding chrome", () => {
+    expect(buildSettingsWindowChromeOptions("darwin")).toEqual({
+      backgroundColor: "#f3f4f6",
+    });
+
+    expect(buildSettingsWindowChromeOptions("linux")).toEqual({
+      backgroundColor: "#f3f4f6",
+    });
+  });
+
+  it("centers the main window on the primary display to avoid stale external-monitor coordinates", () => {
+    expect(resolvePrimaryDisplayCenteredBounds(
+      { x: 0, y: 25, width: 1728, height: 1117 },
+      { width: 1440, height: 900 },
+    )).toEqual({
+      x: 144,
+      y: 133,
+      width: 1440,
+      height: 900,
+    });
+
+    expect(resolvePrimaryDisplayCenteredBounds(
+      { x: 1512, y: 0, width: 1512, height: 982 },
+      { width: 1440, height: 900 },
+    )).toEqual({
+      x: 1548,
+      y: 41,
+      width: 1440,
+      height: 900,
+    });
+  });
+
+  it("persists user turn before starting a detached local thread-input task", async () => {
     const order: string[] = [];
-    const spawned: Array<{
-      command: string;
-      args: string[];
-      options: {
-        cwd: string;
-        env: NodeJS.ProcessEnv;
-        stdio: "ignore";
-        detached: true;
-      };
-    }> = [];
+    let capturedTask: (() => Promise<void>) | null = null;
 
     await runSendThreadInput(
       {
@@ -224,36 +864,36 @@ describe("electron runtime bootstrap slice", () => {
       {
         persistUserTurn: async () => {
           order.push("persist");
-        },
-        spawnChild: (command, args, options) => {
-          order.push("spawn");
-          spawned.push({ command, args, options });
           return {
+            workspacePath: "/tmp/family",
+            threadId: "thread-1",
+            threadFilePath: "/tmp/family/.msgcode/threads/2026-03-28_thread.md",
+          };
+        },
+        continueThreadInput: async () => {
+          order.push("continue");
+        },
+        startDetachedTask: (task) => {
+          order.push("detach");
+          capturedTask = task;
+          return {
+            once() {
+              return this;
+            },
             unref() {
               order.push("unref");
             },
           };
         },
-        env: { MSGCODE_CLI_ENTRY: "/tmp/msgcode/dist/cli.js" },
-        nodePath: "/usr/local/bin/node",
       },
     );
 
-    expect(order).toEqual(["persist", "spawn", "unref"]);
-    expect(spawned).toHaveLength(1);
-    expect(spawned[0]?.command).toBe("/usr/local/bin/node");
-    expect(spawned[0]?.args.slice(-8)).toEqual([
-      "appliance",
-      "thread-input-run",
-      "--workspace",
-      "/tmp/family",
-      "--thread-id",
-      "thread-1",
-      "--text",
-      "hello desktop",
-    ]);
-    expect(spawned[0]?.options.detached).toBe(true);
-    expect(spawned[0]?.options.stdio).toBe("ignore");
+    expect(order).toEqual(["persist", "detach", "unref"]);
+    expect(capturedTask).toBeTypeOf("function");
+
+    await capturedTask?.();
+
+    expect(order).toEqual(["persist", "detach", "unref", "continue"]);
   });
 
   it("pushes thread updates from thread file changes before child close", () => {

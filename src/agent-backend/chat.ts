@@ -17,7 +17,10 @@ import {
     resolveAgentBackendRuntime,
     normalizeModelOverride,
     resolveAgentModelOutputContract,
+    resolveRuntimeApiKeySelection,
+    withRuntimeProviderFailover,
 } from "./config.js";
+import { executeWithCapabilityCandidates } from "../runtime/capability-preferences.js";
 import {
     resolveBaseSystemPrompt,
     buildDialogSystemPrompt,
@@ -26,7 +29,6 @@ import {
 } from "./prompt.js";
 import {
     normalizeBaseUrl as normalizeBaseUrlAdapter,
-    fetchWithTimeout,
     buildChatCompletionRequest,
     parseChatCompletionResponse,
 } from "../providers/openai-compat-adapter.js";
@@ -122,6 +124,19 @@ function isAbortError(error: unknown): boolean {
     if (!error || typeof error !== "object") return false;
     if (!("name" in error)) return false;
     return (error as { name?: unknown }).name === "AbortError";
+}
+
+function buildProviderStatusError(message: string, statusCode?: number): Error {
+    const error = new Error(message) as Error & { statusCode?: number };
+    if (typeof statusCode === "number") {
+        error.statusCode = statusCode;
+    }
+    return error;
+}
+
+function getProviderStatusCode(error?: Error): number | undefined {
+    const statusCode = (error as Error & { statusCode?: unknown } | undefined)?.statusCode;
+    return typeof statusCode === "number" ? statusCode : undefined;
 }
 
 function isModelCrashedMessage(message: string): boolean {
@@ -248,11 +263,12 @@ async function fetchTextWithTimeout(params: {
     if (!resp.ok) {
         const snippet = sanitizeLmStudioOutput(rawText).slice(0, 400);
         if (resp.status >= 500 && /model has crashed/i.test(rawText)) {
-            throw new Error(
-                `LM Studio API 错误 (${resp.status})：模型进程崩溃。请在 LM Studio 中重新加载/重启该模型，或切换到更小/更稳定的模型。\n${snippet}`
+            throw buildProviderStatusError(
+                `LM Studio API 错误 (${resp.status})：模型进程崩溃。请在 LM Studio 中重新加载/重启该模型，或切换到更小/更稳定的模型。\n${snippet}`,
+                resp.status,
             );
         }
-        throw new Error(`LM Studio API 错误 (${resp.status})：${snippet}`);
+        throw buildProviderStatusError(`LM Studio API 错误 (${resp.status})：${snippet}`, resp.status);
     }
     return rawText;
 }
@@ -542,7 +558,10 @@ async function runLmStudioChatNativeMcp(params: LmStudioNativeMcpParams): Promis
         }
     }
 
-    throw new Error(`LM Studio(${params.model}) ${lastError?.message || "调用失败"}`);
+    throw buildProviderStatusError(
+        `LM Studio(${params.model}) ${lastError?.message || "调用失败"}`,
+        getProviderStatusCode(lastError),
+    );
 }
 
 async function runLmStudioChatNative(params: LmStudioNativeChatParams): Promise<string> {
@@ -601,7 +620,10 @@ async function runLmStudioChatNative(params: LmStudioNativeChatParams): Promise<
         }
     }
 
-    throw new Error(`LM Studio(${params.model}) ${lastError?.message || "调用失败"}`);
+    throw buildProviderStatusError(
+        `LM Studio(${params.model}) ${lastError?.message || "调用失败"}`,
+        getProviderStatusCode(lastError),
+    );
 }
 
 async function runLmStudioChatOpenAICompat(params: LmStudioOpenAIChatParams): Promise<string> {
@@ -657,7 +679,10 @@ async function runLmStudioChatOpenAICompat(params: LmStudioOpenAIChatParams): Pr
         }
     }
 
-    throw new Error(`LM Studio(${params.model}) ${lastError?.message || "调用失败"}`);
+    throw buildProviderStatusError(
+        `LM Studio(${params.model}) ${lastError?.message || "调用失败"}`,
+        getProviderStatusCode(lastError),
+    );
 }
 
 async function runMiniMaxChatAnthropic(params: LmStudioOpenAIChatParams): Promise<string> {
@@ -696,10 +721,23 @@ async function runMiniMaxChatAnthropic(params: LmStudioOpenAIChatParams): Promis
 // ============================================
 
 export async function runAgentChat(options: AgentChatOptions): Promise<string> {
+    const modelOverride = normalizeModelOverride(options.model);
+    if (!options.backendRuntime && !modelOverride) {
+        return await executeWithCapabilityCandidates({
+            capabilityId: "brain",
+            run: async (candidate) =>
+                await runAgentChat({
+                    ...options,
+                    model: candidate.modelId,
+                    backendRuntime: resolveAgentBackendRuntime(candidate.providerId),
+                }),
+        });
+    }
+
     const backendRuntime = options.backendRuntime || resolveAgentBackendRuntime();
     const modelContract = resolveAgentModelOutputContract(backendRuntime);
     const baseUrl = normalizeBaseUrl(backendRuntime.baseUrl);
-    const modelOverride = normalizeModelOverride(options.model);
+    const activeApiKey = resolveRuntimeApiKeySelection(backendRuntime).apiKey;
     const backendDefaultModel = normalizeModelOverride(backendRuntime.model);
 
     const model = modelOverride
@@ -708,7 +746,7 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
             ? await resolveLmStudioModelId({
                 baseUrl,
                 configuredModel: backendRuntime.model,
-                apiKey: backendRuntime.apiKey,
+                apiKey: activeApiKey,
                 timeoutMs: backendRuntime.timeoutMs,
                 nativeApiEnabled: backendRuntime.nativeApiEnabled,
                 modelsListPath: backendRuntime.modelsListPath,
@@ -776,7 +814,7 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
         conflictMode
     );
 
-    async function runNativeMcpOnce(maxOutputTokens: number): Promise<string> {
+    async function runNativeMcpOnce(maxOutputTokens: number, apiKey?: string): Promise<string> {
         const native = await runLmStudioChatNativeMcp({
             baseUrl,
             model: resolvedModel,
@@ -785,14 +823,14 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
             maxOutputTokens: Math.max(maxOutputTokens, mcpMaxTokens),
             timeoutMs,
             useMcp,
-            apiKey: backendRuntime.apiKey,
+            apiKey,
             temperature,
             allowLocalModelReload,
         });
         return native;
     }
 
-    async function runNativeOnce(maxOutputTokens: number): Promise<string> {
+    async function runNativeOnce(maxOutputTokens: number, apiKey?: string): Promise<string> {
         const native = await runLmStudioChatNative({
             baseUrl,
             model: resolvedModel,
@@ -800,14 +838,14 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
             system: systemPrompt,
             maxOutputTokens,
             timeoutMs,
-            apiKey: backendRuntime.apiKey,
+            apiKey,
             temperature,
             allowLocalModelReload,
         });
         return native;
     }
 
-    async function runCompatOnce(maxOutputTokens: number): Promise<string> {
+    async function runCompatOnce(maxOutputTokens: number, apiKey?: string): Promise<string> {
         const text = await runLmStudioChatOpenAICompat({
             baseUrl,
             chatCompletionsPath: backendRuntime.chatCompletionsPath,
@@ -817,14 +855,14 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
             maxTokens: maxOutputTokens,
             stopSequences: requestStopSequences,
             timeoutMs,
-            apiKey: backendRuntime.apiKey,
+            apiKey,
             temperature,
             allowLocalModelReload,
         });
         return text;
     }
 
-    async function runMiniMaxOnce(maxOutputTokens: number): Promise<string> {
+    async function runMiniMaxOnce(maxOutputTokens: number, apiKey?: string): Promise<string> {
         const text = await runMiniMaxChatAnthropic({
             baseUrl,
             model: resolvedModel,
@@ -832,28 +870,40 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
             system: compatSystemPrompt && compatSystemPrompt.trim() ? compatSystemPrompt.trim() : undefined,
             maxTokens: maxOutputTokens,
             timeoutMs,
-            apiKey: backendRuntime.apiKey,
+            apiKey,
             temperature,
         });
         return text;
     }
 
     if (backendRuntime.id === "minimax") {
-        return await runMiniMaxOnce(requestMaxTokens);
+        return await withRuntimeProviderFailover(
+            backendRuntime,
+            async ({ apiKey }) => await runMiniMaxOnce(requestMaxTokens, apiKey),
+        );
     }
 
     if (backendRuntime.nativeApiEnabled) {
         try {
             if (useMcp) {
-                return await runNativeMcpOnce(requestMaxTokens);
+                return await withRuntimeProviderFailover(
+                    backendRuntime,
+                    async ({ apiKey }) => await runNativeMcpOnce(requestMaxTokens, apiKey),
+                );
             }
-            return await runNativeOnce(requestMaxTokens);
+            return await withRuntimeProviderFailover(
+                backendRuntime,
+                async ({ apiKey }) => await runNativeOnce(requestMaxTokens, apiKey),
+            );
         } catch (error: unknown) {
             const msg = error instanceof Error ? error.message : "";
 
             if (isModelCrashedMessage(msg) && requestMaxTokens > 1600) {
                 try {
-                    return await runNativeOnce(1600);
+                    return await withRuntimeProviderFailover(
+                        backendRuntime,
+                        async ({ apiKey }) => await runNativeOnce(1600, apiKey),
+                    );
                 } catch {
                     // ignore and proceed to normal fallback/throw
                 }
@@ -867,11 +917,17 @@ export async function runAgentChat(options: AgentChatOptions): Promise<string> {
     }
 
     try {
-        return await runCompatOnce(requestMaxTokens);
+        return await withRuntimeProviderFailover(
+            backendRuntime,
+            async ({ apiKey }) => await runCompatOnce(requestMaxTokens, apiKey),
+        );
     } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : "";
         if (isModelCrashedMessage(msg) && requestMaxTokens > 1600) {
-            return await runCompatOnce(1600);
+            return await withRuntimeProviderFailover(
+                backendRuntime,
+                async ({ apiKey }) => await runCompatOnce(1600, apiKey),
+            );
         }
         throw error instanceof Error ? error : new Error("LM Studio 调用失败");
     }

@@ -10,12 +10,13 @@
 import {
     resolveConfiguredLocalProviderId,
     resolveLocalProviderRuntime,
+    resolveRuntimeProviderRecord,
 } from "../config/user-config.js";
 
 /**
  * 本地后端 ID
  */
-export type LocalAgentBackendId = "lmstudio" | "omlx";
+export type LocalAgentBackendId = string;
 
 /**
  * 本地后端运行时配置
@@ -23,6 +24,13 @@ export type LocalAgentBackendId = "lmstudio" | "omlx";
 export interface LocalBackendRuntime {
     id: LocalAgentBackendId;
     baseUrl: string;
+    apiKeys: Array<{
+        id: string;
+        label: string;
+        apiKey: string;
+        enabled: boolean;
+    }>;
+    activeApiKeyId?: string;
     apiKey?: string;
     model?: string;
     visionModel?: string;
@@ -56,10 +64,17 @@ function normalizeBaseUrl(raw: string): string {
  */
 export function normalizeLocalAgentBackendId(raw?: string): LocalAgentBackendId {
     const normalized = (raw || "").trim().toLowerCase();
-    if (normalized === "omlx") {
-        return "omlx";
+    if (
+        !normalized ||
+        normalized === "agent-backend" ||
+        normalized === "local-openai" ||
+        normalized === "llama" ||
+        normalized === "claude" ||
+        normalized === "none"
+    ) {
+        return "lmstudio";
     }
-    return "lmstudio";
+    return normalized;
 }
 
 /**
@@ -72,11 +87,15 @@ export function normalizeLocalAgentBackendId(raw?: string): LocalAgentBackendId 
  * 4. 默认 lmstudio
  */
 export function resolveConfiguredLocalBackendId(raw?: string): LocalAgentBackendId {
-    const explicit = (raw || "").trim().toLowerCase();
-    if (explicit === "lmstudio" || explicit === "omlx") {
-        return normalizeLocalAgentBackendId(explicit);
+    const explicit = (raw || "").trim();
+    if (explicit) {
+        const provider = resolveRuntimeProviderRecord(explicit);
+        if (provider.kind !== "local") {
+            throw new Error(`provider ${provider.id} 不是 local provider`);
+        }
+        return provider.id;
     }
-    return normalizeLocalAgentBackendId(resolveConfiguredLocalProviderId());
+    return resolveConfiguredLocalProviderId();
 }
 
 /**
@@ -89,6 +108,8 @@ export function resolveLocalBackendRuntime(raw?: string): LocalBackendRuntime {
     return {
         id,
         baseUrl: normalizeBaseUrl(runtime.baseUrl),
+        apiKeys: runtime.apiKeys,
+        activeApiKeyId: runtime.activeApiKeyId,
         apiKey: runtime.apiKey,
         model: runtime.model,
         visionModel: runtime.visionModel,

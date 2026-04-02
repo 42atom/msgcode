@@ -17,7 +17,7 @@ import {
     type UserProviderRecord,
 } from "../config/user-config.js";
 import { resolveLocalBackendRuntime } from "../local-backend/registry.js";
-import type { AgentBackendId, AgentBackendRuntime } from "./types.js";
+import type { AgentBackendId, AgentBackendRuntime, AgentBackendRuntimeKey } from "./types.js";
 
 ////// Per-model contract baseline
 
@@ -248,6 +248,127 @@ function resolveRuntimeBackendId(provider: Pick<UserProviderRecord, "id" | "kind
     return "openai";
 }
 
+const RETRYABLE_PROVIDER_STATUS_CODES = new Set([401, 403, 429]);
+const providerRuntimeBlockedKeys = new Map<string, Set<string>>();
+
+function listRuntimeProviderKeys(runtime: Pick<AgentBackendRuntime, "apiKeys" | "apiKey" | "activeApiKeyId">): AgentBackendRuntimeKey[] {
+    const configured = (runtime.apiKeys ?? [])
+        .filter((entry) => entry.enabled !== false && Boolean(entry.apiKey?.trim()))
+        .map((entry) => ({
+            id: entry.id,
+            label: entry.label,
+            apiKey: entry.apiKey.trim(),
+            enabled: entry.enabled,
+        }));
+    if (configured.length > 0) {
+        return configured;
+    }
+    const singleApiKey = runtime.apiKey?.trim();
+    if (!singleApiKey) {
+        return [];
+    }
+    return [{
+        id: runtime.activeApiKeyId ?? "key-1",
+        label: runtime.activeApiKeyId ?? "Primary Key",
+        apiKey: singleApiKey,
+        enabled: true,
+    }];
+}
+
+function readProviderBlockedKeys(providerId: string): Set<string> {
+    const existing = providerRuntimeBlockedKeys.get(providerId);
+    if (existing) {
+        return existing;
+    }
+    const created = new Set<string>();
+    providerRuntimeBlockedKeys.set(providerId, created);
+    return created;
+}
+
+function markProviderKeyBlocked(providerId: string, keyId?: string): void {
+    if (!keyId) {
+        return;
+    }
+    readProviderBlockedKeys(providerId).add(keyId);
+}
+
+function resolveCurrentRuntimeKey(runtime: AgentBackendRuntime): AgentBackendRuntimeKey | undefined {
+    const keys = listRuntimeProviderKeys(runtime);
+    if (keys.length === 0) {
+        return undefined;
+    }
+    const blocked = readProviderBlockedKeys(runtime.providerId);
+    if (blocked.size === 0) {
+        return keys[0];
+    }
+    return keys.find((entry) => !blocked.has(entry.id));
+}
+
+export function clearProviderRuntimeKeyState(providerId?: string): void {
+    if (providerId) {
+        providerRuntimeBlockedKeys.delete(providerId);
+        return;
+    }
+    providerRuntimeBlockedKeys.clear();
+}
+
+export function getProviderRequestStatusCode(error: unknown): number | undefined {
+    if (!error || typeof error !== "object") {
+        return undefined;
+    }
+    const statusCode = (error as { statusCode?: unknown }).statusCode;
+    return typeof statusCode === "number" ? statusCode : undefined;
+}
+
+export function isProviderKeyRetryableError(error: unknown): boolean {
+    const statusCode = getProviderRequestStatusCode(error);
+    return typeof statusCode === "number" && RETRYABLE_PROVIDER_STATUS_CODES.has(statusCode);
+}
+
+export function resolveRuntimeApiKeySelection(runtime: AgentBackendRuntime): { apiKey?: string; keyId?: string } {
+    const selected = resolveCurrentRuntimeKey(runtime);
+    return {
+        apiKey: selected?.apiKey,
+        keyId: selected?.id,
+    };
+}
+
+export async function withRuntimeProviderFailover<T>(
+    runtime: AgentBackendRuntime,
+    run: (params: { apiKey?: string; keyId?: string; attempt: 0 | 1 }) => Promise<T>,
+): Promise<T> {
+    const keys = listRuntimeProviderKeys(runtime);
+    if (keys.length === 0) {
+        return await run({ apiKey: runtime.apiKey?.trim(), keyId: runtime.activeApiKeyId, attempt: 0 });
+    }
+
+    const firstKey = resolveCurrentRuntimeKey(runtime);
+    if (!firstKey) {
+        throw new Error(`provider ${runtime.providerId} 没有可用 key`);
+    }
+
+    try {
+        return await run({ apiKey: firstKey.apiKey, keyId: firstKey.id, attempt: 0 });
+    } catch (error) {
+        if (!isProviderKeyRetryableError(error)) {
+            throw error;
+        }
+        markProviderKeyBlocked(runtime.providerId, firstKey.id);
+        const secondKey = resolveCurrentRuntimeKey(runtime);
+        if (!secondKey || secondKey.id === firstKey.id) {
+            throw error;
+        }
+        try {
+            return await run({ apiKey: secondKey.apiKey, keyId: secondKey.id, attempt: 1 });
+        } catch (retryError) {
+            if (isProviderKeyRetryableError(retryError)) {
+                markProviderKeyBlocked(runtime.providerId, secondKey.id);
+            }
+            throw retryError;
+        }
+    }
+}
+
 // ============================================
 // 主配置解析入口
 // ============================================
@@ -274,6 +395,8 @@ export function resolveAgentBackendRuntime(rawBackend?: string): AgentBackendRun
             id,
             providerId: provider.id,
             baseUrl: runtime.baseUrl.trim(),
+            apiKeys: runtime.apiKeys,
+            activeApiKeyId: runtime.activeApiKeyId,
             apiKey: runtime.apiKey,
             model: runtime.model,
             timeoutMs: runtime.timeoutMs || defaultTimeout,
@@ -288,6 +411,8 @@ export function resolveAgentBackendRuntime(rawBackend?: string): AgentBackendRun
         id: "local-openai",
         providerId: provider.id,
         baseUrl: localRuntime.baseUrl,
+        apiKeys: localRuntime.apiKeys,
+        activeApiKeyId: localRuntime.activeApiKeyId,
         apiKey: localRuntime.apiKey,
         model: localRuntime.model,
         timeoutMs: localRuntime.timeoutMs || defaultTimeout,

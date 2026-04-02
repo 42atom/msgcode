@@ -5,25 +5,13 @@ import { createEnvelope, getWorkspacePath } from "./command-runner.js";
 import { buildMissingWorkspaceError, normalizeLineInput, normalizeMultilineInput } from "./appliance-common.js";
 import type { Diagnostic, Envelope, CommandStatus } from "../memory/types.js";
 import {
-  readWorkspacePeopleState,
   saveWorkspacePendingPerson,
   type SaveWorkspacePendingPersonResult,
   type WorkspaceIdentityRecord,
   type WorkspacePendingPerson,
 } from "../runtime/workspace-people.js";
+import { readWorkspacePeopleSurface, type WorkspacePeopleSurfaceData } from "../runtime/workspace-people-surface.js";
 import { saveWorkspacePerson, type SaveWorkspacePersonResult } from "../runtime/workspace-people-save.js";
-
-interface AppliancePeopleData {
-  workspacePath: string;
-  sourceDir: string;
-  pendingPath: string;
-  counts: {
-    people: number;
-    pending: number;
-  };
-  people: WorkspaceIdentityRecord[];
-  pending: WorkspacePendingPerson[];
-}
 
 interface AppliancePeopleMutationData {
   workspacePath: string;
@@ -68,6 +56,54 @@ function mapPeoplePendingMutationPayload(result: SaveWorkspacePendingPersonResul
 }
 
 export function registerAppliancePeopleCommands(cmd: Command): void {
+  cmd
+    .command("people")
+    .description("输出工作区联系人/待关联读面 JSON")
+    .requiredOption("--workspace <labelOrPath>", "Workspace 相对路径或绝对路径")
+    .option("--json", "JSON 格式输出")
+    .action(async (options: { workspace: string; json?: boolean }) => {
+      const startTime = Date.now();
+      const workspacePath = getWorkspacePath(options.workspace);
+      const warnings: Diagnostic[] = [];
+      const errors: Diagnostic[] = [];
+
+      if (!existsSync(workspacePath)) {
+        errors.push(buildMissingWorkspaceError(workspacePath, options.workspace));
+      }
+
+      const { data, warnings: surfaceWarnings } = errors.length === 0
+        ? await readWorkspacePeopleSurface(workspacePath)
+        : {
+            data: {
+              workspacePath,
+              sourceDir: path.join(workspacePath, ".msgcode", "character-identity"),
+              pendingPath: path.join(workspacePath, ".msgcode", "people-pending.json"),
+              counts: { people: 0, pending: 0 },
+              people: [],
+              pending: [],
+            },
+            warnings: [] as Diagnostic[],
+          };
+      warnings.push(...surfaceWarnings);
+
+      const status: CommandStatus = errors.length > 0
+        ? "error"
+        : warnings.length > 0
+          ? "warning"
+          : "pass";
+      const envelope: Envelope<WorkspacePeopleSurfaceData> = createEnvelope(
+        `msgcode appliance people --workspace ${options.workspace}`,
+        startTime,
+        status,
+        data,
+        warnings,
+        errors,
+      );
+      envelope.exitCode = status === "error" ? 1 : 0;
+      console.log(JSON.stringify(envelope, null, 2));
+      process.exit(envelope.exitCode);
+    });
+
   cmd
     .command("people-save")
     .description("写入工作区人物簿 CSV")
@@ -277,61 +313,5 @@ export function registerAppliancePeopleCommands(cmd: Command): void {
         console.log(JSON.stringify(envelope, null, 2));
         process.exit(1);
       }
-    });
-
-  cmd
-    .command("people")
-    .description("输出工作区人物与待关联身份 JSON")
-    .requiredOption("--workspace <labelOrPath>", "Workspace 相对路径或绝对路径")
-    .option("--json", "JSON 格式输出")
-    .action(async (options: { workspace: string; json?: boolean }) => {
-      const startTime = Date.now();
-      const workspacePath = getWorkspacePath(options.workspace);
-      const warnings: Diagnostic[] = [];
-      const errors: Diagnostic[] = [];
-
-      if (!existsSync(workspacePath)) {
-        errors.push(buildMissingWorkspaceError(workspacePath, options.workspace));
-      }
-
-      const { data, warnings: peopleWarnings } = errors.length === 0
-        ? await readWorkspacePeopleState(workspacePath)
-        : {
-            data: {
-              workspacePath,
-              sourceDir: path.join(workspacePath, ".msgcode", "character-identity"),
-              pendingPath: path.join(workspacePath, ".msgcode", "people-pending.json"),
-              people: [],
-              pending: [],
-            },
-            warnings: [],
-          };
-      warnings.push(...peopleWarnings);
-
-      const payload: AppliancePeopleData = {
-        workspacePath: data.workspacePath,
-        sourceDir: data.sourceDir,
-        pendingPath: data.pendingPath,
-        counts: {
-          people: data.people.length,
-          pending: data.pending.length,
-        },
-        people: data.people,
-        pending: data.pending,
-      };
-
-      const status: CommandStatus = errors.length > 0 ? "error" : warnings.length > 0 ? "warning" : "pass";
-      const envelope: Envelope<AppliancePeopleData> = createEnvelope(
-        `msgcode appliance people --workspace ${options.workspace}`,
-        startTime,
-        status,
-        payload,
-        warnings,
-        errors
-      );
-      envelope.exitCode = errors.length > 0 ? 1 : 0;
-
-      console.log(JSON.stringify(envelope, null, 2));
-      process.exit(errors.length > 0 ? 1 : 0);
     });
 }

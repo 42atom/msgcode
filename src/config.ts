@@ -121,21 +121,7 @@ export function loadConfig(): Config {
 
     const groupRoutes = readGroupRoutesFromEnv();
 
-    // 测试环境：不要求真实用户白名单（避免 CI / 本地跑测依赖个人配置）
-    if (!isTest) {
-        if (whitelist.phones.length === 0 && whitelist.emails.length === 0) {
-            throw new Error("白名单为空 (MY_PHONE / MY_EMAIL)，为安全起见请至少配置一项");
-        }
-        if (ownerConfig.ownerOnlyInGroup && ownerConfig.ownerIdentifiers.length === 0) {
-            throw new Error("已启用群聊 owner 收口 (MSGCODE_OWNER_ONLY_IN_GROUP=1)，但未配置 MSGCODE_OWNER");
-        }
-    }
-
     const feishu = readFeishuEnvConfig(transports);
-
-    if (!transports.includes("feishu")) {
-        throw new Error("未启用任何 transport（MSGCODE_TRANSPORTS 为空）");
-    }
 
     return {
         transports,

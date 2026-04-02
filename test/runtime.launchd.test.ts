@@ -1,4 +1,7 @@
 import { describe, expect, it } from "bun:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   buildLaunchAgentPlist,
   parseLaunchctlPrint,
@@ -50,7 +53,7 @@ last exit reason = crashed
       PATH: "/opt/homebrew/bin:/usr/bin:/bin",
     });
 
-    expect(config.programArguments[0]).toBe(process.execPath);
+    expect(config.programArguments[0]).toBe(process.env.npm_node_execpath ?? process.execPath);
     expect(config.programArguments[1]).toContain("/node_modules/tsx/dist/cli.mjs");
     expect(config.programArguments[2]).toContain("/src/daemon.ts");
     expect(config.workingDirectory).toContain("/msgcode");
@@ -71,5 +74,25 @@ last exit reason = crashed
     expect(config.environment.MSGCODE_ENV_BOOTSTRAPPED).toBe("1");
     expect(config.environment.IMSG_PATH).toBeUndefined();
     expect(config.environment.IMSG_DB_PATH).toBeUndefined();
+  });
+
+  it("在 Electron 宿主下应优先使用 npm_node_execpath 作为 daemon 的 node 宿主", () => {
+    const fakeNodeRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-launchd-node-"));
+    const fakeNodePath = path.join(fakeNodeRoot, "node");
+    fs.writeFileSync(fakeNodePath, "");
+
+    try {
+      const config = resolveDaemonCommandConfig({
+        ...process.env,
+        PATH: "/opt/homebrew/bin:/usr/bin:/bin",
+        npm_node_execpath: fakeNodePath,
+      });
+
+      expect(config.programArguments[0]).toBe(fakeNodePath);
+      expect(config.programArguments[1]).toContain("/node_modules/tsx/dist/cli.mjs");
+      expect(config.programArguments[2]).toContain("/src/daemon.ts");
+    } finally {
+      fs.rmSync(fakeNodeRoot, { recursive: true, force: true });
+    }
   });
 });

@@ -58,6 +58,7 @@ describe("P5.7-R3e HOTFIX: model alias guard", () => {
   });
 
   it("normalizeModelOverride 应把 provider alias 归一化为 undefined", () => {
+    expect(normalizeModelOverride("auto")).toBeUndefined();
     expect(normalizeModelOverride("lmstudio")).toBeUndefined();
     expect(normalizeModelOverride("omlx")).toBeUndefined();
     expect(normalizeModelOverride("minimax")).toBeUndefined();

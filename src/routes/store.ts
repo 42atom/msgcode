@@ -8,8 +8,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { config } from "../config.js";
 import { normalizeChatId } from "../channels/chat-id.js";
+import { getWorkspaceRootFromEnvOrDefault } from "../config/workspace-root.js";
 import type { BotType, ModelClient } from "../router.js";
 import { ensureWorkspaceIdentity, resolveWorkspacePathByUid } from "../runtime/workspace-locator.js";
 
@@ -70,6 +70,10 @@ function getRoutesFilePath(): string {
   return process.env.ROUTES_FILE_PATH || path.join(os.homedir(), ".config/msgcode/routes.json");
 }
 
+export function getRoutesFilePathForDisplay(): string {
+  return getRoutesFilePath();
+}
+
 function isValidRouteStatus(value: unknown): value is RouteEntry["status"] {
   return value === "active" || value === "archived" || value === "paused";
 }
@@ -99,7 +103,7 @@ function isRouteEntryShape(value: unknown): value is RouteEntry {
  * 获取工作空间根目录
  */
 function getWorkspaceRoot(): string {
-  return config.workspaceRoot;
+  return getWorkspaceRootFromEnvOrDefault();
 }
 
 /**

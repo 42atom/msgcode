@@ -2,17 +2,26 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Diagnostic } from "../memory/types.js";
 import {
-  buildDefaultProviderRegistry,
-  getProviderRegistryPath,
-  readProviderRegistry,
-  type ProviderRegistry,
-} from "../config/providers.js";
+  getProviderCatalogPath,
+  listProviderCatalog,
+  type ProviderCatalogEntry,
+} from "../config/provider-catalog.js";
 import {
   getSettingsPath,
   readSettings,
   readSettingsStrict,
   type Settings,
 } from "../config/settings.js";
+import {
+  buildDefaultAgentDefaultsConfig,
+  buildDefaultProvidersConfig,
+  getAgentDefaultsConfigPath,
+  getProvidersConfigPath,
+  readAgentDefaultsConfig,
+  readProvidersConfig,
+  type UserAgentDefaultsConfig,
+  type UserProvidersConfig,
+} from "../config/user-config.js";
 
 export interface SettingsGlobalSurfaceFile<T> {
   path: string;
@@ -24,10 +33,18 @@ export interface SettingsGlobalSurfaceFile<T> {
 export interface SettingsGlobalSurfaceData {
   configDir: string;
   settings: SettingsGlobalSurfaceFile<Settings>;
-  providers: SettingsGlobalSurfaceFile<ProviderRegistry>;
+  providerCatalog: SettingsGlobalSurfaceFile<ProviderCatalogEntry[]>;
+  providers: SettingsGlobalSurfaceFile<UserProvidersConfig>;
+  agentDefaults: SettingsGlobalSurfaceFile<UserAgentDefaultsConfig>;
 }
 
-export type SettingsSurfaceSource = "settings.json" | "providers.json" | "default" | "fallback";
+export type SettingsSurfaceSource =
+  | "settings.json"
+  | "src/config/provider-catalog.ts"
+  | "providers.json"
+  | "agent_defaults.json"
+  | "default"
+  | "fallback";
 
 //////// Global settings/provider read model
 
@@ -36,6 +53,8 @@ export async function readSettingsGlobalSurface(): Promise<{
   warnings: Diagnostic[];
 }> {
   const warnings: Diagnostic[] = [];
+  const providerCatalogPath = getProviderCatalogPath();
+  const providerCatalog = listProviderCatalog();
 
   //// read settings.json truth
   const settingsPath = getSettingsPath();
@@ -65,19 +84,38 @@ export async function readSettingsGlobalSurface(): Promise<{
   }
 
   //// read providers.json truth with loud fallback evidence
-  const providerRegistryPath = getProviderRegistryPath();
-  const providerRegistryExists = existsSync(providerRegistryPath);
-  let providers: ProviderRegistry;
+  const providersPath = getProvidersConfigPath();
+  const providersExists = existsSync(providersPath);
+  let providers: UserProvidersConfig;
   try {
-    providers = await readProviderRegistry();
+    providers = readProvidersConfig();
   } catch (error) {
-    providers = buildDefaultProviderRegistry();
+    providers = buildDefaultProvidersConfig();
     warnings.push({
       code: "SETTINGS_GLOBAL_PROVIDERS_READ_FAILED",
-      message: "providers.json 读取失败，已回落默认 provider registry",
+      message: "providers.json 读取失败，已回落默认 provider 配置",
       hint: "检查 providers.json 是否是合法 JSON",
       details: {
-        providerRegistryPath,
+        providersPath,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    });
+  }
+
+  //// read agent_defaults.json truth with loud fallback evidence
+  const agentDefaultsPath = getAgentDefaultsConfigPath();
+  const agentDefaultsExists = existsSync(agentDefaultsPath);
+  let agentDefaults: UserAgentDefaultsConfig;
+  try {
+    agentDefaults = readAgentDefaultsConfig();
+  } catch (error) {
+    agentDefaults = buildDefaultAgentDefaultsConfig();
+    warnings.push({
+      code: "SETTINGS_GLOBAL_AGENT_DEFAULTS_READ_FAILED",
+      message: "agent_defaults.json 读取失败，已回落默认 agent defaults",
+      hint: "检查 agent_defaults.json 是否是合法 JSON",
+      details: {
+        agentDefaultsPath,
         error: error instanceof Error ? error.message : String(error),
       },
     });
@@ -92,11 +130,23 @@ export async function readSettingsGlobalSurface(): Promise<{
         source: settingsSource,
         data: settings,
       },
+      providerCatalog: {
+        path: providerCatalogPath,
+        exists: true,
+        source: "src/config/provider-catalog.ts",
+        data: providerCatalog,
+      },
       providers: {
-        path: providerRegistryPath,
-        exists: providerRegistryExists,
-        source: providerRegistryExists ? "providers.json" : "default",
+        path: providersPath,
+        exists: providersExists,
+        source: providersExists ? "providers.json" : "default",
         data: providers,
+      },
+      agentDefaults: {
+        path: agentDefaultsPath,
+        exists: agentDefaultsExists,
+        source: agentDefaultsExists ? "agent_defaults.json" : "default",
+        data: agentDefaults,
       },
     },
     warnings,

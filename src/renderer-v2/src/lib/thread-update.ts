@@ -42,8 +42,8 @@ export function bindActiveThreadUpdates<TThread>(
         workspace: selection.workspace,
         threadId: selection.threadId,
       });
-      state.setThread(refreshedThread ?? null);
       state.clearPending(eventThreadKey);
+      state.setThread(refreshedThread ?? null);
     } catch (error) {
       state.onReloadError?.(error);
     }

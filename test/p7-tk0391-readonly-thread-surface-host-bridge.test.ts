@@ -251,6 +251,16 @@ describe("thread surface host bridge slice", () => {
     expect(settings.command).toBe("/usr/local/bin/node");
     expect(settings.args.slice(-3)).toEqual(["appliance", "settings-global", "--json"]);
 
+    const settingsChannels = buildThreadSurfaceCliCommand(
+      { command: "settings-channels" },
+      {
+        env: { MSGCODE_CLI_ENTRY: "/tmp/msgcode/dist/cli.js" },
+        nodePath: "/usr/local/bin/node",
+      },
+    );
+    expect(settingsChannels.command).toBe("/usr/local/bin/node");
+    expect(settingsChannels.args.slice(-3)).toEqual(["appliance", "settings-channels", "--json"]);
+
     const thread = buildThreadSurfaceCliCommand(
       { command: "thread", workspace: "family", threadId: "thread-1" },
       {
