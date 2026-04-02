@@ -14,7 +14,9 @@ import {
   buildElectronWebPreferences,
   buildMainWindowChromeOptions,
   buildSettingsWindowChromeOptions,
+  buildElectronDaemonTrayImageDataUrl,
   resolveElectronDaemonStatusLabel,
+  resolveElectronTrayIconPath,
   resolvePrimaryDisplayCenteredBounds,
   applyElectronDebugSwitches,
   bindThreadUpdatePush,
@@ -57,6 +59,28 @@ describe("electron runtime bootstrap slice", () => {
   it("resolves renderer-v2 production build from runtime dist sibling", () => {
     const buildPath = resolveRendererV2BuildPath("file:///tmp/msgcode/dist/electron/main.js");
     expect(buildPath).toBe("/tmp/msgcode/dist/renderer-v2/build/index.html");
+  });
+
+  it("prefers bundled tray svg and turns it into a data url", () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-tray-icon-"));
+    const resourcesPath = path.join(tempRoot, "Resources");
+    const trayIconPath = path.join(resourcesPath, "topbar-icon.svg");
+
+    try {
+      fs.mkdirSync(resourcesPath, { recursive: true });
+      fs.writeFileSync(
+        trayIconPath,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\"><rect width=\"18\" height=\"18\" fill=\"black\"/></svg>\n",
+        "utf8",
+      );
+
+      expect(resolveElectronTrayIconPath("file:///tmp/msgcode/dist/electron/main.js", resourcesPath)).toBe(trayIconPath);
+      expect(buildElectronDaemonTrayImageDataUrl("file:///tmp/msgcode/dist/electron/main.js", resourcesPath)).toContain(
+        "data:image/svg+xml;base64,",
+      );
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   });
 
   it("builds renderer-v2 route urls for popup windows and main windows from the same contract", () => {

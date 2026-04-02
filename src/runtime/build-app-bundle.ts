@@ -21,6 +21,8 @@ export interface BuildAppBundleOptions {
   appName?: string;
   bundleIdentifier?: string;
   executableName?: string;
+  iconPath?: string;
+  trayIconPath?: string;
   clean?: boolean;
   signer?: (appPath: string) => Promise<void>;
 }
@@ -33,6 +35,13 @@ export interface BuildAppBundleResult {
   launcherPath: string;
   plistPath: string;
   appVersion: string;
+}
+
+interface DesktopAssetFiles {
+  appIconPath: string | null;
+  appIconFileName: string | null;
+  trayIconPath: string | null;
+  trayIconFileName: string | null;
 }
 
 function resolveRequiredPath(label: string, targetPath: string): string {
@@ -77,10 +86,14 @@ function patchElectronInfoPlist(plist: string, params: {
   appName: string;
   bundleIdentifier: string;
   appVersion: string;
+  iconFile?: string;
 }): string {
   let next = plist;
   next = replacePlistStringValue(next, "CFBundleDisplayName", params.appName);
   next = replacePlistStringValue(next, "CFBundleIdentifier", params.bundleIdentifier);
+  if (params.iconFile) {
+    next = replacePlistStringValue(next, "CFBundleIconFile", params.iconFile);
+  }
   next = replacePlistStringValue(next, "CFBundleName", params.appName);
   next = replacePlistStringValue(next, "CFBundleShortVersionString", params.appVersion);
   next = replacePlistStringValue(next, "CFBundleVersion", params.appVersion);
@@ -168,6 +181,12 @@ export async function buildAppBundle(options: BuildAppBundleOptions): Promise<Bu
   );
   resolveRequiredPath("bundled runtime dir", path.join(bundleRoot, "runtime"));
   resolveRequiredPath("bundled bootstrap dir", path.join(bundleRoot, "bootstrap"));
+  const desktopAssets: DesktopAssetFiles = {
+    appIconPath: options.iconPath ? resolveRequiredPath("app icon", options.iconPath) : null,
+    appIconFileName: options.iconPath ? path.basename(options.iconPath) : null,
+    trayIconPath: options.trayIconPath ? resolveRequiredPath("tray icon", options.trayIconPath) : null,
+    trayIconFileName: options.trayIconPath ? path.basename(options.trayIconPath) : null,
+  };
 
   const outputPath = path.resolve(options.outputPath);
   const appName = options.appName?.trim() || "MsgCode";
@@ -196,9 +215,20 @@ export async function buildAppBundle(options: BuildAppBundleOptions): Promise<Bu
   await pruneEmbeddedRuntime(embeddedBundleRoot);
   await writeFile(path.join(appHostPath, "package.json"), buildDesktopHostPackageJson(), "utf8");
   await writeFile(path.join(appHostPath, "bootstrap.mjs"), buildDesktopHostBootstrap(), "utf8");
+  if (desktopAssets.appIconPath && desktopAssets.appIconFileName) {
+    await cp(desktopAssets.appIconPath, path.join(resourcesPath, desktopAssets.appIconFileName), { force: true });
+  }
+  if (desktopAssets.trayIconPath && desktopAssets.trayIconFileName) {
+    await cp(desktopAssets.trayIconPath, path.join(resourcesPath, desktopAssets.trayIconFileName), { force: true });
+  }
   await writeFile(
     plistPath,
-    patchElectronInfoPlist(sourcePlist, { appName, bundleIdentifier, appVersion }),
+    patchElectronInfoPlist(sourcePlist, {
+      appName,
+      bundleIdentifier,
+      appVersion,
+      iconFile: desktopAssets.appIconFileName || undefined,
+    }),
     "utf8"
   );
   await writeFile(path.join(contentsPath, "PkgInfo"), "APPL????", "utf8");

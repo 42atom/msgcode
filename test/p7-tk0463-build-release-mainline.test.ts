@@ -30,6 +30,8 @@ async function createFakeElectronApp(electronAppPath: string): Promise<void> {
       "  <string>Electron</string>",
       "  <key>CFBundleIdentifier</key>",
       "  <string>com.github.electron</string>",
+      "  <key>CFBundleIconFile</key>",
+      "  <string>electron.icns</string>",
       "  <key>CFBundleName</key>",
       "  <string>Electron</string>",
       "  <key>CFBundleShortVersionString</key>",
@@ -64,6 +66,11 @@ async function createFakeProject(projectRoot: string): Promise<void> {
   await writeFile(path.join(projectRoot, "node_modules", "fake-dep", "index.js"), "export default 'ok';\n");
   await createFakeElectronApp(
     path.join(projectRoot, "node_modules", "electron", "dist", "Electron.app"),
+  );
+  await writeFile(path.join(projectRoot, "assets", "desktop", "app-icon.icns"), "fake icns");
+  await writeFile(
+    path.join(projectRoot, "assets", "desktop", "tray", "topbar-icon.svg"),
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\"></svg>\n",
   );
 
   for (const scriptName of [
@@ -127,6 +134,8 @@ describe("build release mainline", () => {
     expect(existsSync(result.releaseManifestPath)).toBe(true);
     expect(existsSync(result.appPath)).toBe(true);
     expect(existsSync(result.dmgPath)).toBe(true);
+    expect(existsSync(path.join(result.appPath, "Contents", "Resources", "app-icon.icns"))).toBe(true);
+    expect(existsSync(path.join(result.appPath, "Contents", "Resources", "topbar-icon.svg"))).toBe(true);
 
     const manifest = JSON.parse(await fs.readFile(result.releaseManifestPath, "utf8")) as {
       version: string;

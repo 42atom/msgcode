@@ -14,6 +14,8 @@ export interface BuildReleaseOptions {
   appName?: string;
   bundleIdentifier?: string;
   executableName?: string;
+  iconPath?: string;
+  trayIconPath?: string;
   clean?: boolean;
   nodeBinaryPath?: string;
   runtimeBuilder?: (projectRoot: string) => Promise<void>;
@@ -50,6 +52,8 @@ export async function buildRelease(options: BuildReleaseOptions): Promise<BuildR
   const projectRoot = path.resolve(options.projectRoot);
   const outputRoot = path.resolve(options.outputRoot);
   const appName = options.appName?.trim() || "MsgCode";
+  const iconPath = path.resolve(options.iconPath || path.join(projectRoot, "assets", "desktop", "app-icon.icns"));
+  const trayIconPath = path.resolve(options.trayIconPath || path.join(projectRoot, "assets", "desktop", "tray", "topbar-icon.svg"));
   const bundleRoot = path.join(outputRoot, "bundle-root");
   const appPath = path.join(outputRoot, `${appName}.app`);
   const dmgPath = path.join(outputRoot, `${appName}.dmg`);
@@ -70,6 +74,8 @@ export async function buildRelease(options: BuildReleaseOptions): Promise<BuildR
     appName,
     bundleIdentifier: options.bundleIdentifier,
     executableName: options.executableName,
+    iconPath,
+    trayIconPath,
     clean: options.clean,
     signer: options.signer,
   });

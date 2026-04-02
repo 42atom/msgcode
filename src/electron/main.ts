@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
-import { existsSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, readFileSync, watch, type FSWatcher } from "node:fs";
 import type { BrowserWindow, MenuItemConstructorOptions, Tray as ElectronTray, WebContents } from "electron";
 import { resolveRuntimeEntry } from "../runtime/runtime-entry.js";
 import { buildMissingWorkspaceError } from "../cli/appliance-common.js";
@@ -284,15 +284,33 @@ export function buildElectronDaemonMenuTemplate(
   ];
 }
 
-function buildElectronDaemonTrayImageDataUrl(): string {
-  const svg = [
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\">",
-    "<rect x=\"2\" y=\"3\" width=\"14\" height=\"12\" rx=\"3\" fill=\"black\" opacity=\"0.92\"/>",
-    "<rect x=\"5\" y=\"6\" width=\"8\" height=\"1.6\" rx=\"0.8\" fill=\"white\"/>",
-    "<rect x=\"5\" y=\"9\" width=\"8\" height=\"1.6\" rx=\"0.8\" fill=\"white\"/>",
-    "<rect x=\"5\" y=\"12\" width=\"5\" height=\"1.6\" rx=\"0.8\" fill=\"white\"/>",
-    "</svg>",
-  ].join("");
+export function resolveElectronTrayIconPath(
+  entryModuleUrl = import.meta.url,
+  resourcesPath: string | null = typeof process.resourcesPath === "string" ? process.resourcesPath : null,
+): string | null {
+  const bundledAssetPath = resourcesPath ? path.join(resourcesPath, "topbar-icon.svg") : null;
+  if (bundledAssetPath && existsSync(bundledAssetPath)) {
+    return bundledAssetPath;
+  }
+
+  const runtimeDir = path.dirname(fileURLToPath(entryModuleUrl));
+  const workspaceAssetPath = path.join(runtimeDir, "..", "..", "assets", "desktop", "tray", "topbar-icon.svg");
+  if (existsSync(workspaceAssetPath)) {
+    return workspaceAssetPath;
+  }
+
+  return null;
+}
+
+export function buildElectronDaemonTrayImageDataUrl(
+  entryModuleUrl = import.meta.url,
+  resourcesPath: string | null = typeof process.resourcesPath === "string" ? process.resourcesPath : null,
+): string {
+  const trayIconPath = resolveElectronTrayIconPath(entryModuleUrl, resourcesPath);
+  if (!trayIconPath) {
+    throw new Error("Missing Electron tray icon: Resources/topbar-icon.svg");
+  }
+  const svg = readFileSync(trayIconPath, "utf8");
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 }
 

@@ -30,6 +30,8 @@ async function createFakeElectronApp(electronAppPath: string): Promise<void> {
       "  <string>Electron</string>",
       "  <key>CFBundleIdentifier</key>",
       "  <string>com.github.electron</string>",
+      "  <key>CFBundleIconFile</key>",
+      "  <string>electron.icns</string>",
       "  <key>CFBundleName</key>",
       "  <string>Electron</string>",
       "  <key>CFBundleShortVersionString</key>",
@@ -45,6 +47,14 @@ async function createFakeElectronApp(electronAppPath: string): Promise<void> {
     path.join(electronAppPath, "Contents", "MacOS", "Electron"),
     "#!/bin/sh\nexit 0\n",
   );
+}
+
+async function createDesktopAssets(rootPath: string): Promise<{ iconPath: string; trayIconPath: string }> {
+  const iconPath = path.join(rootPath, "assets", "desktop", "app-icon.icns");
+  const trayIconPath = path.join(rootPath, "assets", "desktop", "tray", "topbar-icon.svg");
+  await writeFile(iconPath, "fake icns");
+  await writeFile(trayIconPath, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\"></svg>\n");
+  return { iconPath, trayIconPath };
 }
 
 async function createFakeBundleRoot(bundleRoot: string): Promise<void> {
@@ -85,10 +95,13 @@ describe("app bundle host slice", () => {
     const bundleRoot = path.join(root, "bundle-root");
     const outputPath = path.join(root, "MsgCode.app");
     await createFakeBundleRoot(bundleRoot);
+    const desktopAssets = await createDesktopAssets(root);
 
     const result = await buildAppBundle({
       bundleRoot,
       outputPath,
+      iconPath: desktopAssets.iconPath,
+      trayIconPath: desktopAssets.trayIconPath,
       signer: async () => {},
     });
 
@@ -105,6 +118,8 @@ describe("app bundle host slice", () => {
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "typescript"))).toBe(false);
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "@types"))).toBe(false);
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "@cucumber"))).toBe(false);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "app-icon.icns"))).toBe(true);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "topbar-icon.svg"))).toBe(true);
 
     const packageJson = await fs.readFile(path.join(outputPath, "Contents", "Resources", "app", "package.json"), "utf8");
     expect(packageJson).toContain("\"main\": \"bootstrap.mjs\"");
@@ -118,6 +133,7 @@ describe("app bundle host slice", () => {
     const plist = await fs.readFile(path.join(outputPath, "Contents", "Info.plist"), "utf8");
     expect(plist).toContain("<string>MsgCode</string>");
     expect(plist).toContain("<string>ai.msgcode.desktop</string>");
+    expect(plist).toContain("<string>app-icon.icns</string>");
     expect(plist).toContain("<string>2.4.0-test</string>");
   });
 

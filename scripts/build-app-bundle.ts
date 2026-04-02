@@ -7,6 +7,10 @@ interface CliOptions {
   clean: boolean;
 }
 
+function resolveDesktopAssetPath(...pathParts: string[]): string {
+  return path.join(process.cwd(), "assets", "desktop", ...pathParts);
+}
+
 function usage(exitCode = 2): never {
   console.error("Usage: node scripts/build-app-bundle.ts [--bundle-root <path>] [--output <path>] [--no-clean]");
   process.exit(exitCode);
@@ -48,7 +52,11 @@ function parseArgs(argv: string[]): CliOptions {
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
-  const result = await buildAppBundle(options);
+  const result = await buildAppBundle({
+    ...options,
+    iconPath: resolveDesktopAssetPath("app-icon.icns"),
+    trayIconPath: resolveDesktopAssetPath("tray", "topbar-icon.svg"),
+  });
 
   console.log("App bundle ready:");
   console.log(`- app: ${result.appPath}`);
