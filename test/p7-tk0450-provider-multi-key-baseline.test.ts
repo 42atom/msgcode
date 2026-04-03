@@ -74,6 +74,71 @@ describe("tk0450: provider multi key baseline", () => {
     expect(runtime.apiKeys.map((entry) => entry.id)).toEqual(["key-primary", "key-backup"]);
   });
 
+  it("重排 apiKeys 顺序后，runtime 应切到新的第一把可用 key", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const configDir = path.join(root, "config");
+    process.env.MSGCODE_CONFIG_DIR = configDir;
+
+    await writeProvidersConfig(buildDefaultProvidersConfig());
+    await writeAgentDefaultsConfig(buildDefaultAgentDefaultsConfig());
+
+    const { runPatchSettingsProviders } = await loadElectronMain();
+
+    await runPatchSettingsProviders({
+      providerId: "openai",
+      provider: {
+        id: "openai",
+        name: "OpenAI",
+        kind: "api",
+        protocol: "openai-compatible",
+        baseUrl: "https://openai.example",
+        enabled: true,
+        fallbackTextModel: "gpt-5.4",
+        apiKeys: [
+          { id: "key-disabled", label: "Disabled", apiKey: "disabled-key", enabled: false },
+          { id: "key-primary", label: "Primary", apiKey: "primary-key", enabled: true },
+          { id: "key-backup", label: "Backup", apiKey: "backup-key", enabled: true },
+        ],
+        models: [],
+      },
+    });
+
+    await runPatchSettingsProviders({
+      providerId: "openai",
+      provider: {
+        id: "openai",
+        name: "OpenAI",
+        kind: "api",
+        protocol: "openai-compatible",
+        baseUrl: "https://openai.example",
+        enabled: true,
+        fallbackTextModel: "gpt-5.4",
+        apiKeys: [
+          { id: "key-disabled", label: "Disabled", apiKey: "disabled-key", enabled: false },
+          { id: "key-backup", label: "Backup", apiKey: "backup-key", enabled: true },
+          { id: "key-primary", label: "Primary", apiKey: "primary-key", enabled: true },
+        ],
+        models: [],
+      },
+    });
+
+    const persistedProviders = JSON.parse(await fs.readFile(path.join(configDir, "providers.json"), "utf8"));
+    expect(persistedProviders.providers.openai.apiKeys.map((entry: { id: string }) => entry.id)).toEqual([
+      "key-disabled",
+      "key-backup",
+      "key-primary",
+    ]);
+
+    const runtime = resolveApiProviderRuntime("openai");
+    expect(runtime.apiKey).toBe("backup-key");
+    expect(runtime.apiKeys.map((entry) => entry.id)).toEqual([
+      "key-disabled",
+      "key-backup",
+      "key-primary",
+    ]);
+  });
+
   it("手动 probe 不应把会话态结果回写 providers.json", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);
@@ -103,6 +168,8 @@ describe("tk0450: provider multi key baseline", () => {
       },
     });
 
+    const providersBeforeProbe = JSON.parse(await fs.readFile(path.join(configDir, "providers.json"), "utf8"));
+
     globalThis.fetch = (async () => {
       return new Response(JSON.stringify({
         data: [
@@ -123,7 +190,7 @@ describe("tk0450: provider multi key baseline", () => {
     expect(result.status).toBe("ok");
 
     const persistedProviders = JSON.parse(await fs.readFile(path.join(configDir, "providers.json"), "utf8"));
-    expect(persistedProviders.providers.deepseek.models).toEqual({});
+    expect(persistedProviders.providers.deepseek.models).toEqual(providersBeforeProbe.providers.deepseek.models);
     expect(persistedProviders.providers.deepseek.apiKeys).toEqual([
       { id: "key-a", label: "A", apiKey: "deepseek-key-a", enabled: true },
       { id: "key-b", label: "B", apiKey: "deepseek-key-b", enabled: true },

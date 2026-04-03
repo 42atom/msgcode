@@ -616,4 +616,16 @@ describe("tk0434: renderer-v2 settings providers first slice", () => {
     expect(editorSource).not.toContain("Fallback Text Model");
     expect(editorSource).not.toContain("当前 thread model override 不会回写这里");
   });
+
+  it("keeps key switching on the provider page and reuses apiKeys order as the only truth", async () => {
+    const editorPath = path.join(process.cwd(), "src/renderer-v2/src/lib/components/settings/settings-providers-editor.svelte");
+    const editorSource = await fs.readFile(editorPath, "utf8");
+
+    expect(editorSource).toContain("当前 key");
+    expect(editorSource).toContain("设为当前");
+    expect(editorSource).toContain("第一把启用且有值");
+    expect(editorSource).not.toContain("activeKeyId");
+    expect(editorSource).not.toContain("activeKeyStore");
+    expect(editorSource).not.toContain("sharedKeyPool");
+  });
 });

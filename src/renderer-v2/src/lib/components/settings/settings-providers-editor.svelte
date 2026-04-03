@@ -280,6 +280,28 @@
     return `${prefix}${String(nextIndex).padStart(2, "0")}`;
   }
 
+  function resolveProviderKeyLabel(entry: Pick<ProviderKeyDraft, "id" | "label">): string {
+    return entry.label.trim() || entry.id;
+  }
+
+  function isUsableProviderKey(entry: Pick<ProviderKeyDraft, "apiKey" | "enabled">): boolean {
+    return entry.enabled !== false && Boolean(entry.apiKey.trim());
+  }
+
+  function resolveCurrentProviderKey(draft?: ProviderDraft): ProviderKeyDraft | undefined {
+    return draft?.apiKeys.find((entry) => isUsableProviderKey(entry));
+  }
+
+  function resolveCurrentProviderKeyHint(draft?: ProviderDraft): string {
+    if (!draft || draft.apiKeys.length === 0) {
+      return "还没有 key。";
+    }
+    if (resolveCurrentProviderKey(draft)) {
+      return "providers.json 会按 apiKeys 顺序取第一把启用且有值的 key。";
+    }
+    return "当前没有可用 key。只有启用且已填写的 key 才会被使用。";
+  }
+
   function updateKey(
     providerId: string,
     keyId: string,
@@ -294,6 +316,30 @@
       providerId,
       draft.apiKeys.map((entry) => entry.id === keyId ? { ...entry, [field]: value } : entry),
     );
+  }
+
+  function setCurrentProviderKey(providerId: string, keyId: string): void {
+    const draft = getDraft(providerId);
+    if (!draft) {
+      return;
+    }
+    const currentIndex = draft.apiKeys.findIndex((entry) => entry.id === keyId);
+    if (currentIndex < 0) {
+      return;
+    }
+    const targetKey = draft.apiKeys[currentIndex];
+    if (!isUsableProviderKey(targetKey)) {
+      return;
+    }
+    const currentKey = resolveCurrentProviderKey(draft);
+    if (currentKey?.id === keyId) {
+      return;
+    }
+    const firstUsableIndex = draft.apiKeys.findIndex((entry) => isUsableProviderKey(entry));
+    const nextKeys = [...draft.apiKeys];
+    const [selectedKey] = nextKeys.splice(currentIndex, 1);
+    nextKeys.splice(firstUsableIndex < 0 ? 0 : firstUsableIndex, 0, selectedKey);
+    updateKeys(providerId, nextKeys);
   }
 
   function toggleKeySecretVisible(providerId: string, keyId: string): void {
@@ -949,6 +995,7 @@
             {@const draft = getDraft(selectedProviderId)}
             {@const probe = getProbeResult(selectedProviderId)}
             {#if draft}
+              {@const currentKey = resolveCurrentProviderKey(draft)}
               <div class="flex min-h-0 flex-1 flex-col">
                     <div class="border-b border-[#e1e3e8] px-4 py-2.5">
                       <div class="flex items-start justify-between gap-4">
@@ -1077,8 +1124,22 @@
                             </div>
                           </div>
 
+                          <div class="rounded-[12px] border border-[#e5e6eb] bg-[#fafafb] px-3 py-3">
+                            <div class="space-y-1">
+                              <p class="text-[11px] font-medium text-black/45">当前 key</p>
+                              <p class="text-[12px] font-semibold text-[#111111]">
+                                {currentKey ? resolveProviderKeyLabel(currentKey) : "暂无可用 key"}
+                              </p>
+                              <p class="text-[11px] text-black/45">
+                                {currentKey
+                                  ? `${currentKey.id} · providers.json 会按 apiKeys 顺序取第一把启用且有值的 key。`
+                                  : resolveCurrentProviderKeyHint(draft)}
+                              </p>
+                            </div>
+                          </div>
+
                           <div class="overflow-hidden rounded-[12px] border border-[#e5e6eb] bg-white">
-                            <div class="grid grid-cols-[108px_minmax(0,1fr)_44px_72px_136px] gap-2 border-b border-[#ececf0] bg-[#f7f8fb] px-3 py-2 text-[10px] font-medium tracking-[0.12em] text-black/40 uppercase">
+                            <div class="grid grid-cols-[108px_minmax(0,1fr)_44px_72px_208px] gap-2 border-b border-[#ececf0] bg-[#f7f8fb] px-3 py-2 text-[10px] font-medium tracking-[0.12em] text-black/40 uppercase">
                               <div>Label</div>
                               <div>Key</div>
                               <div class="text-center">On</div>
@@ -1092,7 +1153,9 @@
                               <div class="max-h-[240px] overflow-auto">
                                 {#each draft.apiKeys as key, index (key.id)}
                                   {@const keyProbe = getKeyProbeResult(selectedProviderId, key.id)}
-                                  <div class="grid grid-cols-[108px_minmax(0,1fr)_44px_72px_136px] gap-2 border-b border-[#f0f1f4] px-3 py-2 last:border-b-0">
+                                  {@const keyIsCurrent = currentKey?.id === key.id}
+                                  {@const keyIsUsable = isUsableProviderKey(key)}
+                                  <div class="grid grid-cols-[108px_minmax(0,1fr)_44px_72px_208px] gap-2 border-b border-[#f0f1f4] px-3 py-2 last:border-b-0">
                                     <input
                                       type="text"
                                       value={key.label}
@@ -1130,11 +1193,27 @@
                                       <span class="truncate">{resolveKeyProbeLabel(keyProbe) || "未测"}</span>
                                     </div>
 
-                                    <div class="flex items-center justify-end gap-1">
+                                    <div class="flex flex-wrap items-center justify-end gap-1">
+                                      {#if keyIsCurrent}
+                                        <span class="inline-flex h-7 items-center rounded-[8px] border border-[#cfe9dc] bg-[#eef9f2] px-2 text-[11px] font-medium text-[#157347]">
+                                          当前使用
+                                        </span>
+                                      {:else}
+                                        <Button
+                                          variant="outline"
+                                          size="xs"
+                                          aria-label={`设为当前 key ${resolveProviderKeyLabel(key)}`}
+                                          class="h-7 rounded-[8px] border-[#d7d8dc] bg-white px-2 text-[11px] text-black/70 hover:bg-[#f3f4f6]"
+                                          disabled={!keyIsUsable}
+                                          onclick={() => setCurrentProviderKey(selectedProviderId, key.id)}
+                                        >
+                                          设为当前
+                                        </Button>
+                                      {/if}
                                       <Button
                                         variant="ghost"
                                         size="icon-xs"
-                                        aria-label={key.secretVisible ? `隐藏 key ${key.label || key.id}` : `显示 key ${key.label || key.id}`}
+                                        aria-label={key.secretVisible ? `隐藏 key ${resolveProviderKeyLabel(key)}` : `显示 key ${resolveProviderKeyLabel(key)}`}
                                         class="h-7 w-7 rounded-[8px] text-black/55 hover:bg-[#f3f4f6]"
                                         onclick={() => toggleKeySecretVisible(selectedProviderId, key.id)}
                                       >
@@ -1147,7 +1226,7 @@
                                       <Button
                                         variant="ghost"
                                         size="icon-xs"
-                                        aria-label={`测通 key ${key.label || key.id}`}
+                                        aria-label={`测通 key ${resolveProviderKeyLabel(key)}`}
                                         class="h-7 w-7 rounded-[8px] text-black/55 hover:bg-[#f3f4f6]"
                                         disabled={keyProbe?.probing === true || !key.apiKey.trim()}
                                         onclick={() => void probeProviderKey(selectedProviderId, key.id)}
@@ -1157,7 +1236,7 @@
                                       <Button
                                         variant="ghost"
                                         size="icon-xs"
-                                        aria-label={`上移 key ${key.label || key.id}`}
+                                        aria-label={`上移 key ${resolveProviderKeyLabel(key)}`}
                                         class="h-7 w-7 rounded-[8px] text-black/55 hover:bg-[#f3f4f6]"
                                         disabled={index === 0}
                                         onclick={() => moveProviderKey(selectedProviderId, key.id, -1)}
@@ -1167,7 +1246,7 @@
                                       <Button
                                         variant="ghost"
                                         size="icon-xs"
-                                        aria-label={`下移 key ${key.label || key.id}`}
+                                        aria-label={`下移 key ${resolveProviderKeyLabel(key)}`}
                                         class="h-7 w-7 rounded-[8px] text-black/55 hover:bg-[#f3f4f6]"
                                         disabled={index === draft.apiKeys.length - 1}
                                         onclick={() => moveProviderKey(selectedProviderId, key.id, 1)}
@@ -1177,7 +1256,7 @@
                                       <Button
                                         variant="ghost"
                                         size="icon-xs"
-                                        aria-label={`删除 key ${key.label || key.id}`}
+                                        aria-label={`删除 key ${resolveProviderKeyLabel(key)}`}
                                         class="h-7 w-7 rounded-[8px] text-[#b42318] hover:bg-[#fff1f1] hover:text-[#b42318]"
                                         onclick={() => removeProviderKey(selectedProviderId, key.id)}
                                       >
