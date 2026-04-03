@@ -256,6 +256,7 @@
             {:else}
               <div class="divide-y divide-[#ececef]">
                 {#each draft[capability.id as EditableCapabilityId] as candidate, index}
+                  {@const modelOptions = buildModelOptions(capability.id as EditableCapabilityId, candidate.providerId)}
                   <div class="grid grid-cols-[28px_minmax(0,1fr)_minmax(0,1fr)_74px_176px] items-center gap-3 px-4 py-3">
                     <div class="text-[11px] font-semibold text-black/35">{index + 1}</div>
 
@@ -285,6 +286,7 @@
                       <select
                         class="h-9 w-full rounded-[10px] border border-[#d7d8dc] bg-white px-3 text-[12px] font-medium text-[#111111] outline-none"
                         value={candidate.modelId}
+                        disabled={modelOptions.length === 0}
                         onchange={(event) => {
                           const modelId = (event.currentTarget as HTMLSelectElement).value;
                           updateCandidate(capability.id as EditableCapabilityId, index, (current) => ({
@@ -293,10 +295,17 @@
                           }));
                         }}
                       >
-                        {#each buildModelOptions(capability.id as EditableCapabilityId, candidate.providerId) as option}
-                          <option value={option.value}>{option.label}</option>
-                        {/each}
+                        {#if modelOptions.length === 0}
+                          <option value="">还没有模型</option>
+                        {:else}
+                          {#each modelOptions as option}
+                            <option value={option.value}>{option.label}</option>
+                          {/each}
+                        {/if}
                       </select>
+                      {#if modelOptions.length === 0}
+                        <p class="text-[11px] leading-4 text-black/45">当前 provider 还没有模型。先回 provider 页获取模型或手动补齐。</p>
+                      {/if}
                     </label>
 
                     <div class="flex items-center gap-2 pt-5">

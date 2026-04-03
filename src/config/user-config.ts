@@ -7,6 +7,7 @@ import {
 } from "./config-root.js";
 import {
   getProviderCatalogEntry,
+  listProviderCatalogModelSeeds,
   resolveProviderChatCompletionsPath,
   resolveProviderDefaultFallbackModel,
   resolveProviderModelsListPath,
@@ -521,6 +522,23 @@ function getCurrentTimestamp(): number {
   return Date.now();
 }
 
+export function buildSeedProviderModels(providerId: string): Record<string, ProviderModelRecord> {
+  return listProviderCatalogModelSeeds(providerId)
+    .reduce<Record<string, ProviderModelRecord>>((models, seed) => {
+      const modelId = seed.id.trim();
+      if (!modelId) {
+        return models;
+      }
+      models[modelId] = {
+        id: modelId,
+        name: seed.name?.trim() || modelId,
+        enabled: true,
+        discovered: false,
+      };
+      return models;
+    }, {});
+}
+
 function buildProviderRecordFromCatalog(entry: ProviderCatalogEntry): UserProviderRecord {
   return {
     id: entry.id,
@@ -534,7 +552,7 @@ function buildProviderRecordFromCatalog(entry: ProviderCatalogEntry): UserProvid
       providerId: entry.id,
       kind: entry.kind,
     }),
-    models: {},
+    models: buildSeedProviderModels(entry.id),
   };
 }
 

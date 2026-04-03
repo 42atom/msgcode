@@ -7,6 +7,7 @@ import { resolveRuntimeEntry } from "../runtime/runtime-entry.js";
 import { buildMissingWorkspaceError } from "../cli/appliance-common.js";
 import { createEnvelope, getWorkspacePath } from "../cli/command-runner.js";
 import {
+  findProviderDefaultFallbackModel,
   getProviderCatalogEntry,
   resolveProviderDefaultFallbackModel,
   resolveProviderModelsListPath,
@@ -21,6 +22,7 @@ import {
   buildDefaultAgentDefaultsConfig,
   buildDefaultProvidersConfig,
   buildDefaultRuntimeGlobalConfig,
+  buildSeedProviderModels,
   getAgentDefaultsConfigPath,
   getProvidersConfigPath,
   getRuntimeGlobalConfigPath,
@@ -67,12 +69,14 @@ import {
   getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
+  getPatchRuntimeGlobalWorkspaceChannel,
   getPatchSettingsCapabilityPreferencesChannel,
   getPatchSettingsIdentityChannel,
   getPatchSettingsChannelsFeishuBindingChannel,
   getPatchSettingsChannelsFeishuChannel,
   getProbeSettingsProviderChannel,
   getPatchSettingsProvidersChannel,
+  getPatchThreadRuntimeChannel,
   getPatchWorkspaceCapabilityChannel,
   getPatchWorkspaceSettingsChannel,
   getReadWorkspaceSettingsChannel,
@@ -82,12 +86,14 @@ import {
   getThreadSurfaceReadChannel,
   getThreadUpdateChannel,
   type PatchGlobalSettingsRequest,
+  type PatchRuntimeGlobalWorkspaceRequest,
   type PatchSettingsCapabilityPreferencesRequest,
   type PatchSettingsIdentityRequest,
   type PatchSettingsChannelsFeishuBindingRequest,
   type PatchSettingsChannelsFeishuRequest,
   type ProbeSettingsProviderRequest,
   type PatchSettingsProvidersRequest,
+  type PatchThreadRuntimeRequest,
   type PatchWorkspaceCapabilityRequest,
   type PatchWorkspaceSettingsRequest,
   type CreateThreadRequest,
@@ -189,6 +195,12 @@ export interface ElectronDaemonMenuState {
   detail?: string;
 }
 
+export interface ElectronStartupGatePlan {
+  route: "/" | "/onboarding";
+  requiresDaemon: boolean;
+  daemonState: ElectronDaemonMenuState;
+}
+
 export interface ElectronDaemonMenuHandlers {
   openWorkbench: () => void;
   openSettings: () => void;
@@ -234,6 +246,28 @@ export function normalizeElectronDaemonMenuDetail(detail?: string): string | nul
   return normalized.length > 96 ? `${normalized.slice(0, 93)}...` : normalized;
 }
 
+export function resolveElectronStartupGatePlan(gate: { ready: boolean }): ElectronStartupGatePlan {
+  if (!gate.ready) {
+    return {
+      route: "/onboarding",
+      requiresDaemon: false,
+      daemonState: {
+        status: "stopped",
+        detail: "等待 first-run 配置完成。",
+      },
+    };
+  }
+
+  return {
+    route: "/",
+    requiresDaemon: true,
+    daemonState: {
+      status: "starting",
+      detail: "正在等待 daemon ready…",
+    },
+  };
+}
+
 export function buildElectronDaemonMenuTemplate(
   state: ElectronDaemonMenuState,
   handlers: ElectronDaemonMenuHandlers,
@@ -268,11 +302,11 @@ export function buildElectronDaemonMenuTemplate(
       : []),
     { type: "separator" },
     {
-      label: "重启 msgcode",
+      label: "重启 Agata",
       click: handlers.restartDaemon,
     },
     {
-      label: "停止 msgcode",
+      label: "停止 Agata",
       enabled: state.status !== "stopped",
       click: handlers.stopDaemon,
     },
@@ -787,6 +821,7 @@ export function normalizeGlobalSettingsPatch(request: PatchGlobalSettingsRequest
   }
 
   assertAllowedKeys("global settings patch", request, [
+    "language",
     "appearance",
     "notifications",
     "input",
@@ -795,6 +830,15 @@ export function normalizeGlobalSettingsPatch(request: PatchGlobalSettingsRequest
 
   const patch: PatchGlobalSettingsRequest = {};
   let hasChanges = false;
+
+  const language = normalizeOptionalEnum("global settings patch.language", request.language, [
+    "zh",
+    "en",
+  ]);
+  if (language) {
+    patch.language = language;
+    hasChanges = true;
+  }
 
   if (typeof request.appearance !== "undefined") {
     if (!isPlainObject(request.appearance)) {
@@ -1066,12 +1110,17 @@ function resolveProviderSeed(
   const baseUrl = typeof providerPatch.baseUrl !== "undefined"
     ? providerPatch.baseUrl
     : catalogEntry?.baseUrl ?? "";
+  const fallbackTextModel = normalizeOptionalTrimmedString(
+    `provider.${providerId}.fallbackTextModel`,
+    providerPatch.fallbackTextModel,
+  ) ?? findProviderDefaultFallbackModel({ providerId, kind });
   const apiKeys = (providerPatch.apiKeys ?? []).map((entry) => ({
     id: entry.id,
     label: entry.label ?? entry.id,
     apiKey: entry.apiKey ?? "",
     enabled: entry.enabled !== false,
   }));
+  const patchedModels = buildPatchedProviderModels(providerPatch.models, {});
 
   return {
     id: providerId,
@@ -1081,11 +1130,8 @@ function resolveProviderSeed(
     baseUrl,
     apiKeys,
     enabled: typeof providerPatch.enabled === "boolean" ? providerPatch.enabled : Boolean(catalogEntry?.builtin),
-    fallbackTextModel:
-      typeof providerPatch.fallbackTextModel !== "undefined"
-        ? providerPatch.fallbackTextModel
-        : resolveProviderDefaultFallbackModel({ providerId, kind }),
-    models: buildPatchedProviderModels(providerPatch.models, {}),
+    fallbackTextModel,
+    models: Object.keys(patchedModels).length > 0 ? patchedModels : buildSeedProviderModels(providerId),
   };
 }
 
@@ -2035,6 +2081,97 @@ export function normalizeWorkspaceCapabilityPatch(
   };
 }
 
+export function normalizeThreadRuntimePatch(
+  request: PatchThreadRuntimeRequest,
+): PatchThreadRuntimeRequest {
+  if (!isPlainObject(request)) {
+    throw new Error("Thread runtime patch requires an object request");
+  }
+
+  assertAllowedKeys("thread runtime patch", request, [
+    "workspacePath",
+    "threadId",
+    "runtime",
+    "clearModel",
+  ]);
+
+  const workspacePath = normalizeOptionalTrimmedString(
+    "thread runtime patch.workspacePath",
+    request.workspacePath,
+  );
+  if (!workspacePath) {
+    throw new Error("Thread runtime patch requires a non-empty workspacePath");
+  }
+
+  const threadId = normalizeOptionalTrimmedString(
+    "thread runtime patch.threadId",
+    request.threadId,
+  );
+  if (!threadId) {
+    throw new Error("Thread runtime patch requires threadId");
+  }
+
+  const clearModel = normalizeOptionalBoolean("thread runtime patch.clearModel", request.clearModel) ?? false;
+  const patch: PatchThreadRuntimeRequest = {
+    workspacePath,
+    threadId,
+    ...(clearModel ? { clearModel: true } : {}),
+  };
+  let hasChanges = clearModel;
+
+  if (typeof request.runtime !== "undefined") {
+    if (!isPlainObject(request.runtime)) {
+      throw new Error("thread runtime patch.runtime must be an object");
+    }
+    assertAllowedKeys("thread runtime patch.runtime", request.runtime, [
+      "kind",
+      "provider",
+      "model",
+    ]);
+
+    const runtime: NonNullable<PatchThreadRuntimeRequest["runtime"]> = {};
+    const kind = normalizeOptionalEnum("thread runtime patch.runtime.kind", request.runtime.kind, [
+      "agent",
+      "tmux",
+    ]);
+    if (kind) {
+      runtime.kind = kind;
+      hasChanges = true;
+    }
+
+    const provider = normalizeOptionalTrimmedString(
+      "thread runtime patch.runtime.provider",
+      request.runtime.provider,
+    );
+    if (typeof provider !== "undefined") {
+      runtime.provider = provider;
+      hasChanges = true;
+    }
+
+    const model = normalizeOptionalTrimmedString(
+      "thread runtime patch.runtime.model",
+      request.runtime.model,
+    );
+    if (typeof model !== "undefined") {
+      runtime.model = model;
+      hasChanges = true;
+    }
+
+    if (Object.keys(runtime).length > 0) {
+      patch.runtime = runtime;
+    }
+  }
+
+  if (clearModel && typeof patch.runtime?.model !== "undefined") {
+    throw new Error("Thread runtime patch cannot provide runtime.model together with clearModel");
+  }
+  if (!hasChanges) {
+    throw new Error("Thread runtime patch requires at least one supported field");
+  }
+
+  return patch;
+}
+
 export function bindThreadUpdatePush(
   child: DetachedThreadInputChildLike,
   persisted: PersistedThreadInput,
@@ -2458,6 +2595,66 @@ export async function runPatchGlobalSettings(
   };
 }
 
+function normalizeRuntimeGlobalWorkspacePatch(
+  request: PatchRuntimeGlobalWorkspaceRequest,
+): { workspaceRoot: string } {
+  const unsupported = Object.keys(request).filter((key) => key !== "workspaceRoot");
+  if (unsupported.length > 0) {
+    throw new Error(`Unsupported runtime global workspace patch field: ${unsupported[0]}`);
+  }
+
+  const workspaceRoot = String(request.workspaceRoot ?? "").trim();
+  if (!workspaceRoot) {
+    throw new Error("runtime global workspace patch.workspaceRoot requires a non-empty path");
+  }
+
+  return {
+    workspaceRoot: path.resolve(workspaceRoot),
+  };
+}
+
+export async function runPatchRuntimeGlobalWorkspace(
+  request: PatchRuntimeGlobalWorkspaceRequest,
+  deps: {
+    readRuntimeGlobal?: () => UserRuntimeGlobalConfig;
+    writeRuntimeGlobal?: (next: UserRuntimeGlobalConfig) => Promise<void>;
+  } = {},
+): Promise<{
+  path: string;
+  exists: true;
+  source: "runtime_global.json";
+  data: UserRuntimeGlobalConfig;
+}> {
+  const nextPatch = normalizeRuntimeGlobalWorkspacePatch(request);
+  const readRuntimeGlobal = deps.readRuntimeGlobal ?? (() => readRuntimeGlobalConfig());
+  const writeRuntimeGlobal = deps.writeRuntimeGlobal ?? writeRuntimeGlobalConfig;
+
+  let runtimeGlobal: UserRuntimeGlobalConfig;
+  try {
+    runtimeGlobal = readRuntimeGlobal();
+  } catch {
+    runtimeGlobal = buildDefaultRuntimeGlobalConfig();
+  }
+
+  const nextRuntimeGlobal: UserRuntimeGlobalConfig = {
+    ...runtimeGlobal,
+    workspace: {
+      ...runtimeGlobal.workspace,
+      root: nextPatch.workspaceRoot,
+      defaultDir: runtimeGlobal.workspace?.defaultDir || DEFAULT_WORKSPACE_DIRNAME,
+    },
+  };
+
+  await writeRuntimeGlobal(nextRuntimeGlobal);
+
+  return {
+    path: getRuntimeGlobalConfigPath(),
+    exists: true,
+    source: "runtime_global.json",
+    data: readRuntimeGlobalConfig(),
+  };
+}
+
 export async function runPatchSettingsProviders(
   request: PatchSettingsProvidersRequest,
   deps: RunPatchSettingsProvidersDeps = {},
@@ -2468,8 +2665,20 @@ export async function runPatchSettingsProviders(
   const readAgentDefaults = deps.readAgentDefaults ?? readAgentDefaultsConfig;
   const writeAgentDefaults = deps.writeAgentDefaults ?? writeAgentDefaultsConfig;
 
-  let providers = await readProviders();
-  let agentDefaults = readAgentDefaults();
+  let providers: UserProvidersConfig;
+  try {
+    providers = await readProviders();
+  } catch {
+    providers = buildDefaultProvidersConfig();
+  }
+
+  let agentDefaults: UserAgentDefaultsConfig;
+  try {
+    agentDefaults = readAgentDefaults();
+  } catch {
+    agentDefaults = buildDefaultAgentDefaultsConfig();
+  }
+
   let providersChanged = false;
   let agentDefaultsChanged = false;
 
@@ -2984,7 +3193,37 @@ export async function runPatchWorkspaceCapability(
   return await readWorkspaceCapabilitySurface(workspacePath);
 }
 
-export async function createMainWindow(entryModuleUrl = import.meta.url) {
+export async function runPatchThreadRuntime(
+  request: PatchThreadRuntimeRequest,
+): Promise<{
+  data: import("../runtime/workspace-thread-surface.js").WorkspaceThreadDetailSurfaceData;
+  warnings: Diagnostic[];
+}> {
+  const nextPatch = normalizeThreadRuntimePatch(request);
+  const workspacePath = resolveWorkspaceSettingsPath(nextPatch.workspacePath);
+  const { patchThreadRuntime } = await import("../runtime/thread-store.js");
+
+  await patchThreadRuntime({
+    workspacePath,
+    threadId: nextPatch.threadId,
+    runtime: {
+      ...(nextPatch.runtime?.kind ? { kind: nextPatch.runtime.kind } : {}),
+      ...(typeof nextPatch.runtime?.provider !== "undefined" ? { provider: nextPatch.runtime.provider } : {}),
+      ...(nextPatch.clearModel ? { model: "" } : {}),
+      ...(typeof nextPatch.runtime?.model !== "undefined" ? { model: nextPatch.runtime.model } : {}),
+      ...(nextPatch.runtime?.kind === "tmux" && nextPatch.runtime.provider ? { tmuxClient: nextPatch.runtime.provider } : {}),
+    },
+  });
+
+  const { data, warnings } = await (await import("../runtime/workspace-thread-surface.js"))
+    .readWorkspaceThreadDetailSurface(workspacePath, nextPatch.threadId);
+  return { data, warnings };
+}
+
+export async function createMainWindow(
+  entryModuleUrl = import.meta.url,
+  route: "/" | "/onboarding" = "/",
+) {
   const { BrowserWindow, screen } = await import("electron");
   const { preloadPath } = resolveElectronRuntimePaths(entryModuleUrl);
   const bounds = resolvePrimaryDisplayCenteredBounds(
@@ -2996,7 +3235,7 @@ export async function createMainWindow(entryModuleUrl = import.meta.url) {
   );
   const window = new BrowserWindow({
     ...buildMainWindowChromeOptions(),
-    title: "main",
+    title: "Agata",
     x: bounds.x,
     y: bounds.y,
     width: bounds.width,
@@ -3009,10 +3248,10 @@ export async function createMainWindow(entryModuleUrl = import.meta.url) {
 
   // renderer-v2 开发模式：指向 Vite dev server
   if (process.env.MSGCODE_RENDERER_V2_DEV === "1") {
-    await loadElectronWindowRoute(window, buildRendererV2RouteUrl(entryModuleUrl, "/"));
+    await loadElectronWindowRoute(window, buildRendererV2RouteUrl(entryModuleUrl, route));
   } else {
     // 默认：renderer-v2 生产构建
-    await loadElectronWindowRoute(window, buildRendererV2RouteUrl(entryModuleUrl, "/"));
+    await loadElectronWindowRoute(window, buildRendererV2RouteUrl(entryModuleUrl, route));
   }
 
   mainWindow = window;
@@ -3051,13 +3290,13 @@ async function syncElectronDaemonTray(
     const image = nativeImage.createFromDataURL(buildElectronDaemonTrayImageDataUrl());
     image.setTemplateImage(true);
     daemonTray = new Tray(image.resize({ width: 18, height: 18 }));
-    daemonTray.setToolTip("msgcode");
+    daemonTray.setToolTip("Agata");
   }
 
   daemonTray.setContextMenu(Menu.buildFromTemplate(
     buildElectronDaemonMenuTemplate(daemonMenuState, handlers),
   ));
-  daemonTray.setToolTip(`msgcode · ${resolveElectronDaemonStatusLabel(daemonMenuState.status)}`);
+  daemonTray.setToolTip(`Agata · ${resolveElectronDaemonStatusLabel(daemonMenuState.status)}`);
 }
 
 async function readElectronDaemonRunningDetail(
@@ -3138,7 +3377,7 @@ export async function createSettingsWindow(
   );
   const window = new BrowserWindow({
     ...buildSettingsWindowChromeOptions(),
-    title: "settings",
+    title: "Agata Settings",
     x: bounds.x,
     y: bounds.y,
     width: size.width,
@@ -3196,14 +3435,17 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   applyElectronDebugSwitches(app);
 
   const openWorkbenchWindow = async (): Promise<void> => {
-    if (daemonMenuState.status !== "running") {
-      return;
-    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       revealElectronWindow(mainWindow);
       return;
     }
-    await createMainWindow(entryModuleUrl);
+    const { readFirstRunReadyState } = await import("../runtime/first-run-init.js");
+    const gate = readFirstRunReadyState(process.env);
+    const plan = resolveElectronStartupGatePlan(gate);
+    if (plan.requiresDaemon && daemonMenuState.status !== "running") {
+      return;
+    }
+    await createMainWindow(entryModuleUrl, plan.route);
   };
 
   await app.whenReady();
@@ -3220,7 +3462,7 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
         closeMainWorkbenchWindow();
         setElectronDaemonMenuState({
           status: "starting",
-          detail: "正在重启 msgcode…",
+          detail: "正在重启 Agata…",
         });
         await syncElectronDaemonTray(trayHandlers);
 
@@ -3238,7 +3480,7 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
             detail: message,
           });
           await syncElectronDaemonTray(trayHandlers);
-          dialog.showErrorBox("msgcode 重启失败", message);
+          dialog.showErrorBox("Agata 重启失败", message);
         }
       })();
     },
@@ -3259,7 +3501,7 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
             detail: message,
           });
           await syncElectronDaemonTray(trayHandlers);
-          dialog.showErrorBox("msgcode 停止失败", message);
+          dialog.showErrorBox("Agata 停止失败", message);
         }
       })();
     },
@@ -3270,19 +3512,22 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
 
   await syncElectronDaemonTray(trayHandlers);
 
+  let startupGatePlan: ElectronStartupGatePlan;
   try {
     await ensureElectronGlobalConfigReady();
-    setElectronDaemonMenuState({
-      status: "starting",
-      detail: "正在等待 daemon ready…",
-    });
+    const { readFirstRunReadyState } = await import("../runtime/first-run-init.js");
+    startupGatePlan = resolveElectronStartupGatePlan(readFirstRunReadyState(process.env));
+    setElectronDaemonMenuState(startupGatePlan.daemonState);
     await syncElectronDaemonTray(trayHandlers);
-    await ensureElectronDaemonReady(process.env);
-    setElectronDaemonMenuState({
-      status: "running",
-      detail: await readElectronDaemonRunningDetail(process.env),
-    });
-    await syncElectronDaemonTray(trayHandlers);
+
+    if (startupGatePlan.requiresDaemon) {
+      await ensureElectronDaemonReady(process.env);
+      setElectronDaemonMenuState({
+        status: "running",
+        detail: await readElectronDaemonRunningDetail(process.env),
+      });
+      await syncElectronDaemonTray(trayHandlers);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     setElectronDaemonMenuState({
@@ -3290,7 +3535,7 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
       detail: message,
     });
     await syncElectronDaemonTray(trayHandlers);
-    dialog.showErrorBox("msgcode 启动失败", message);
+    dialog.showErrorBox("Agata 启动失败", message);
   }
 
   ipcMain.handle(getThreadSurfaceReadChannel(), async (_event, request: ThreadSurfaceRunCommandRequest) => {
@@ -3327,6 +3572,9 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   ipcMain.handle(getPatchGlobalSettingsChannel(), async (_event, request: PatchGlobalSettingsRequest) => {
     return await runPatchGlobalSettings(request);
   });
+  ipcMain.handle(getPatchRuntimeGlobalWorkspaceChannel(), async (_event, request: PatchRuntimeGlobalWorkspaceRequest) => {
+    return await runPatchRuntimeGlobalWorkspace(request);
+  });
   ipcMain.handle(getPatchSettingsProvidersChannel(), async (_event, request: PatchSettingsProvidersRequest) => {
     return await runPatchSettingsProviders(request);
   });
@@ -3354,9 +3602,10 @@ export async function startElectronRuntime(entryModuleUrl = import.meta.url): Pr
   ipcMain.handle(getPatchWorkspaceCapabilityChannel(), async (_event, request: PatchWorkspaceCapabilityRequest) => {
     return await runPatchWorkspaceCapability(request);
   });
-  if (daemonMenuState.status === "running") {
-    await openWorkbenchWindow();
-  }
+  ipcMain.handle(getPatchThreadRuntimeChannel(), async (_event, request: PatchThreadRuntimeRequest) => {
+    return await runPatchThreadRuntime(request);
+  });
+  await openWorkbenchWindow();
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length > 0) {

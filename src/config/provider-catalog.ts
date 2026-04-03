@@ -3,6 +3,11 @@ import { fileURLToPath } from "node:url";
 export type ProviderKind = "api" | "local";
 export type ProviderProtocol = "openai-compatible" | "anthropic-compatible";
 
+export interface ProviderCatalogModelSeed {
+  id: string;
+  name?: string;
+}
+
 export interface ProviderCatalogEntry {
   id: string;
   name: string;
@@ -238,6 +243,23 @@ const DEFAULT_PROVIDER_FALLBACKS: Record<string, string> = {
   omlx: "auto",
 };
 
+const PROVIDER_MODEL_SEEDS: Record<string, ProviderCatalogModelSeed[]> = {
+  openai: [
+    { id: "gpt-5.4", name: "GPT-5.4" },
+    { id: "gpt-4.1-mini", name: "GPT-4.1 Mini" },
+  ],
+  minimax: [
+    { id: "MiniMax-M2.7", name: "MiniMax-M2.7" },
+  ],
+  "minimax-api": [
+    { id: "MiniMax-M2.7", name: "MiniMax-M2.7" },
+  ],
+  deepseek: [
+    { id: "deepseek-chat", name: "DeepSeek Chat" },
+    { id: "deepseek-reasoner", name: "DeepSeek Reasoner" },
+  ],
+};
+
 export function getProviderCatalogPath(): string {
   return fileURLToPath(import.meta.url);
 }
@@ -257,6 +279,17 @@ export function resolveProviderDefaultFallbackModel(params: {
   providerId: string;
   kind: ProviderKind;
 }): string {
+  const resolved = findProviderDefaultFallbackModel(params);
+  if (resolved) {
+    return resolved;
+  }
+  throw new Error(`provider ${params.providerId} 缺少默认 fallback text model`);
+}
+
+export function findProviderDefaultFallbackModel(params: {
+  providerId: string;
+  kind: ProviderKind;
+}): string | undefined {
   const explicit = DEFAULT_PROVIDER_FALLBACKS[params.providerId];
   if (explicit) {
     return explicit;
@@ -264,7 +297,11 @@ export function resolveProviderDefaultFallbackModel(params: {
   if (params.kind === "local") {
     return "auto";
   }
-  throw new Error(`provider ${params.providerId} 缺少默认 fallback text model`);
+  return undefined;
+}
+
+export function listProviderCatalogModelSeeds(providerId: string): ProviderCatalogModelSeed[] {
+  return [...(PROVIDER_MODEL_SEEDS[providerId] ?? [])];
 }
 
 export function resolveProviderModelsListPath(params: {
