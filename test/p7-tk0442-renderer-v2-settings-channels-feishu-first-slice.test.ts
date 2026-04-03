@@ -99,6 +99,63 @@ describe("tk0442: renderer-v2 settings channels feishu first slice", () => {
     expect(data.workspaces.map((workspace) => workspace.label)).toEqual(["alpha", "beta"]);
   });
 
+  it("legacy Feishu route alias 应在 settings channels 读面显示规范化 externalChatId", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+
+    const configDir = path.join(root, "config");
+    const workspaceRoot = path.join(root, "workspaces");
+    const routesFilePath = path.join(root, "routes.json");
+    process.env.MSGCODE_CONFIG_DIR = configDir;
+    process.env.ROUTES_FILE_PATH = routesFilePath;
+    process.env.WORKSPACE_ROOT = workspaceRoot;
+
+    await fs.mkdir(path.join(workspaceRoot, "alpha"), { recursive: true });
+
+    const runtimeGlobal = buildDefaultRuntimeGlobalConfig();
+    await writeProvidersConfig(buildDefaultProvidersConfig());
+    await writeAgentDefaultsConfig(buildDefaultAgentDefaultsConfig());
+    await writeRuntimeGlobalConfig({
+      ...runtimeGlobal,
+      workspace: {
+        ...runtimeGlobal.workspace,
+        root: workspaceRoot,
+      },
+      transports: {
+        ...runtimeGlobal.transports,
+        enabled: ["feishu"],
+        feishu: {
+          ...runtimeGlobal.transports.feishu,
+          appId: "cli_legacy_app",
+          appSecret: "cli_legacy_secret",
+        },
+      },
+    });
+
+    await fs.writeFile(routesFilePath, JSON.stringify({
+      version: 1,
+      routes: {
+        "feishu:oc_old": {
+          chatGuid: "feishu:oc_old",
+          chatId: "feishu:oc_old",
+          workspacePath: path.join(workspaceRoot, "alpha"),
+          botType: "agent-backend",
+          status: "active",
+          createdAt: "2026-01-29T00:00:00.000Z",
+          updatedAt: "2026-01-29T00:00:00.000Z",
+        },
+      },
+    }, null, 2));
+
+    const { data } = await readSettingsChannelsSurface();
+
+    expect(data.feishu.bindings).toHaveLength(1);
+    expect(data.feishu.bindings[0]?.channel).toBe("feishu");
+    expect(data.feishu.bindings[0]?.chatGuid).toBe("feishu:oc_old");
+    expect(data.feishu.bindings[0]?.externalChatId).toBe("oc_old");
+    expect(data.feishu.bindings[0]?.chatId).toBe("oc_old");
+  });
+
   it("appliance settings-channels 应通过同一读面返回 Feishu 配置与绑定真相", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);

@@ -173,12 +173,25 @@ function resolveWorkspacePath(relativePath: string): string {
 }
 
 function normalizeRouteEntryTruth(chatGuid: string, entry: RouteEntry): RouteEntry {
-  const channel = isValidRouteChannel(entry.channel) ? entry.channel : resolveRouteChannel(chatGuid);
+  const derivedChannel = resolveRouteChannel(chatGuid);
+  const channel = (
+    derivedChannel === "feishu"
+    || derivedChannel === "telegram"
+    || derivedChannel === "discord"
+  )
+    ? derivedChannel
+    : (isValidRouteChannel(entry.channel) ? entry.channel : derivedChannel);
   const externalChatId = (
-    entry.externalChatId
-    ?? entry.chatId
-    ?? resolveRouteExternalChatId(chatGuid, channel)
-  ).trim();
+    channel === "feishu"
+    || channel === "telegram"
+    || channel === "discord"
+  )
+    ? resolveRouteExternalChatId(chatGuid, channel)
+    : (
+      entry.externalChatId
+      ?? entry.chatId
+      ?? resolveRouteExternalChatId(chatGuid, channel)
+    ).trim();
 
   return {
     ...entry,

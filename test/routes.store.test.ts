@@ -97,6 +97,39 @@ describe("RouteStore", () => {
       expect(data.routes["any;+;test123"].chatId).toBe("test123");
     });
 
+    it("旧 Feishu route 的 chatId 前缀别名应收口为 externalChatId 真相", () => {
+      const testData: RouteStoreData = {
+        version: 1,
+        routes: {
+          "feishu:oc_old": {
+            chatGuid: "feishu:oc_old",
+            chatId: "feishu:oc_old",
+            workspacePath: EXISTING_WORKSPACE,
+            botType: "agent-backend",
+            status: "active",
+            createdAt: "2026-01-29T00:00:00.000Z",
+            updatedAt: "2026-01-29T00:00:00.000Z",
+          },
+        },
+      };
+
+      const dir = path.dirname(TEST_ROUTES_FILE);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      fs.writeFileSync(TEST_ROUTES_FILE, JSON.stringify(testData, null, 2), "utf8");
+
+      const data = loadRoutes();
+      expect(data.routes["feishu:oc_old"]).toBeDefined();
+      expect(data.routes["feishu:oc_old"].channel).toBe("feishu");
+      expect(data.routes["feishu:oc_old"].externalChatId).toBe("oc_old");
+      expect(data.routes["feishu:oc_old"].chatId).toBe("oc_old");
+
+      const persisted = JSON.parse(fs.readFileSync(TEST_ROUTES_FILE, "utf8")) as RouteStoreData;
+      expect(persisted.routes["feishu:oc_old"].externalChatId).toBe("oc_old");
+      expect(persisted.routes["feishu:oc_old"].chatId).toBe("oc_old");
+    });
+
     it("拒绝不支持的版本", () => {
       const testData = {
         version: 2,
