@@ -79,8 +79,8 @@ function buildWorkspaceToken(workspacePath: string): string {
 }
 
 export function resolveSession(input: ResolveSessionInput): ResolvedSession {
-    const channel = resolveSessionChannel(input.chatId);
     const route = input.workspacePath ? null : safeGetRouteByChatId(input.chatId);
+    const channel = route?.channel ?? resolveSessionChannel(input.chatId);
     const workspacePath = input.workspacePath ?? route?.workspacePath;
     const normalizedChatId = normalizeSessionChatId(
         route?.chatGuid ?? input.chatId ?? `${input.source}-missing-chat`,

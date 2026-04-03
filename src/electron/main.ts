@@ -54,6 +54,7 @@ import {
   deleteRoute,
   getRoutesFilePathForDisplay,
   loadRoutes,
+  resolveRouteExternalChatId,
   setRoute,
   type RouteEntry,
   type RouteStoreData,
@@ -2995,10 +2996,12 @@ export async function runPatchSettingsChannelsFeishuBinding(
   const now = new Date().toISOString();
   const identity = ensureWorkspaceIdentity(workspacePath, existingRoute?.label ?? path.basename(workspacePath));
 
-  //// upsert route truth without touching tk0441 structure
+  //// upsert route truth on explicit channel binding structure
   saveRouteEntry(nextPatch.chatGuid, {
+    channel: "feishu",
+    externalChatId: resolveRouteExternalChatId(nextPatch.chatGuid, "feishu"),
     chatGuid: nextPatch.chatGuid,
-    chatId: normalizeChatId(nextPatch.chatGuid),
+    chatId: resolveRouteExternalChatId(nextPatch.chatGuid, "feishu"),
     workspacePath,
     workspaceUid: identity.workspaceUid,
     label: existingRoute?.label ?? path.basename(workspacePath),

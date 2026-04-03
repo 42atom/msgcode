@@ -234,6 +234,8 @@ export interface RendererOwnerIdentityData {
 }
 
 export interface RendererRouteEntry {
+  channel?: "imessage" | "feishu" | "telegram" | "discord" | "unknown";
+  externalChatId?: string;
   chatGuid?: string;
   chatId?: string;
   workspacePath?: string;
@@ -264,6 +266,8 @@ export interface RendererChannelWorkspaceOption {
 }
 
 export interface RendererFeishuBindingRecord {
+  channel?: "feishu";
+  externalChatId?: string;
   chatGuid?: string;
   chatId?: string;
   workspacePath?: string;

@@ -8,7 +8,7 @@
  */
 
 import type { RouteEntry } from "./store.js";
-import { getRouteByChatId } from "./store.js";
+import { getRouteByChatId, resolveRouteChannel, resolveRouteExternalChatId } from "./store.js";
 import { routeByChatId } from "../router.js";
 
 export interface ResolvedCommandRoute {
@@ -34,6 +34,9 @@ export function resolveCommandRoute(chatId: string): ResolvedCommandRoute | null
     explicitBinding: false,
     route: {
       chatGuid: fallback.chatId,
+      channel: resolveRouteChannel(fallback.chatId),
+      externalChatId: resolveRouteExternalChatId(fallback.chatId),
+      chatId: resolveRouteExternalChatId(fallback.chatId),
       workspacePath: fallback.projectDir,
       botType: fallback.botType ?? "agent-backend",
       status: "active",

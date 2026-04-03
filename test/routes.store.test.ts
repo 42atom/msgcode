@@ -92,6 +92,8 @@ describe("RouteStore", () => {
       const data = loadRoutes();
       expect(data.version).toBe(1);
       expect(data.routes["any;+;test123"]).toBeDefined();
+      expect(data.routes["any;+;test123"].channel).toBe("imessage");
+      expect(data.routes["any;+;test123"].externalChatId).toBe("test123");
       expect(data.routes["any;+;test123"].chatId).toBe("test123");
     });
 
@@ -250,6 +252,8 @@ describe("RouteStore", () => {
       const loaded = JSON.parse(fs.readFileSync(TEST_ROUTES_FILE, "utf8")) as RouteStoreData;
       expect(loaded.version).toBe(1);
       expect(loaded.routes["any;+;test456"]).toBeDefined();
+      expect(loaded.routes["any;+;test456"].channel).toBe("imessage");
+      expect(loaded.routes["any;+;test456"].externalChatId).toBe("test456");
     });
   });
 
@@ -316,9 +320,12 @@ describe("RouteStore", () => {
       const entry = createRoute("any;+;create-test", "test/project", {
         botType: "code",
       });
+      const workspaceRoot = getWorkspaceRootForDisplay();
 
       expect(entry.chatGuid).toBe("any;+;create-test");
-      expect(entry.workspacePath).toContain("msgcode-test-workspace");
+      expect(entry.channel).toBe("imessage");
+      expect(entry.externalChatId).toBe("create-test");
+      expect(entry.workspacePath).toBe(path.join(workspaceRoot, "test/project"));
       expect(entry.workspacePath).toContain("test/project");
       expect(fs.existsSync(entry.workspacePath)).toBe(true);
 

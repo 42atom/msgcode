@@ -93,6 +93,8 @@ describe("tk0442: renderer-v2 settings channels feishu first slice", () => {
     expect(data.feishu.status).toBe("ready");
     expect(data.feishu.bindings).toHaveLength(1);
     expect(data.feishu.bindings[0]?.chatGuid).toBe("feishu:oc_alpha");
+    expect(data.feishu.bindings[0]?.channel).toBe("feishu");
+    expect(data.feishu.bindings[0]?.externalChatId).toBe("oc_alpha");
     expect(data.feishu.bindings[0]?.workspacePath).toBe(path.join(workspaceRoot, "alpha"));
     expect(data.workspaces.map((workspace) => workspace.label)).toEqual(["alpha", "beta"]);
   });
@@ -159,6 +161,8 @@ describe("tk0442: renderer-v2 settings channels feishu first slice", () => {
     expect(payload.data.feishu.appSecret).toBe("cli_channels_secret");
     expect(payload.data.feishu.bindings).toHaveLength(1);
     expect(payload.data.feishu.bindings[0]?.chatGuid).toBe("feishu:oc_channels_alpha");
+    expect(payload.data.feishu.bindings[0]?.channel).toBe("feishu");
+    expect(payload.data.feishu.bindings[0]?.externalChatId).toBe("oc_channels_alpha");
   });
 
   it("writes Feishu access config back to runtime_global.json only", async () => {
@@ -217,6 +221,8 @@ describe("tk0442: renderer-v2 settings channels feishu first slice", () => {
     });
 
     let persisted = JSON.parse(await fs.readFile(routesFilePath, "utf8"));
+    expect(persisted.routes["feishu:oc_bind_alpha"].channel).toBe("feishu");
+    expect(persisted.routes["feishu:oc_bind_alpha"].externalChatId).toBe("oc_bind_alpha");
     expect(persisted.routes["feishu:oc_bind_alpha"].workspacePath).toBe(path.join(workspaceRoot, "alpha"));
     expect(persisted.routes["feishu:oc_bind_alpha"].status).toBe("active");
     expect(persisted.routes["feishu:oc_bind_alpha"].botType).toBe("agent-backend");

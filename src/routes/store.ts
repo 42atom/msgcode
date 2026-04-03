@@ -20,10 +20,16 @@ import { ensureWorkspaceIdentity, resolveWorkspacePathByUid } from "../runtime/w
 /**
  * 单个路由条目
  */
+export type RouteChannel = "imessage" | "feishu" | "telegram" | "discord" | "unknown";
+
 export interface RouteEntry {
   /** 完整 chatGuid (如 any;+;xxx 或 i chat;+;xxx) */
   chatGuid: string;
-  /** 可选缓存：归一化 chatId 用于快速匹配 */
+  /** 显式渠道类型 */
+  channel?: RouteChannel;
+  /** 外部 channel/group 的原生 ID（不带 transport 前缀） */
+  externalChatId?: string;
+  /** 兼容缓存：与 externalChatId 同义，用于旧读面 */
   chatId?: string;
   /** 工作目录绝对路径 */
   workspacePath: string;
@@ -78,6 +84,47 @@ function isValidRouteStatus(value: unknown): value is RouteEntry["status"] {
   return value === "active" || value === "archived" || value === "paused";
 }
 
+function isValidRouteChannel(value: unknown): value is RouteChannel {
+  return value === "imessage" || value === "feishu" || value === "telegram" || value === "discord" || value === "unknown";
+}
+
+export function resolveRouteChannel(chatGuid: string): RouteChannel {
+  const raw = chatGuid.trim().toLowerCase();
+  if (!raw) {
+    return "unknown";
+  }
+  if (raw.startsWith("feishu:")) {
+    return "feishu";
+  }
+  if (raw.startsWith("telegram:")) {
+    return "telegram";
+  }
+  if (raw.startsWith("discord:")) {
+    return "discord";
+  }
+  return "imessage";
+}
+
+export function resolveRouteExternalChatId(
+  chatGuid: string,
+  channel: RouteChannel = resolveRouteChannel(chatGuid),
+): string {
+  const raw = chatGuid.trim();
+  if (!raw) {
+    return "";
+  }
+  if (channel === "feishu") {
+    return raw.replace(/^feishu:/i, "");
+  }
+  if (channel === "telegram") {
+    return raw.replace(/^telegram:/i, "");
+  }
+  if (channel === "discord") {
+    return raw.replace(/^discord:/i, "");
+  }
+  return normalizeChatId(raw);
+}
+
 function isRouteEntryShape(value: unknown): value is RouteEntry {
   if (!value || typeof value !== "object") {
     return false;
@@ -86,6 +133,9 @@ function isRouteEntryShape(value: unknown): value is RouteEntry {
   const entry = value as Partial<RouteEntry>;
   return (
     typeof entry.chatGuid === "string" &&
+    (entry.channel === undefined || isValidRouteChannel(entry.channel)) &&
+    (entry.externalChatId === undefined || typeof entry.externalChatId === "string") &&
+    (entry.chatId === undefined || typeof entry.chatId === "string") &&
     typeof entry.workspacePath === "string" &&
     (entry.workspaceUid === undefined || typeof entry.workspaceUid === "string") &&
     typeof entry.botType === "string" &&
@@ -120,6 +170,24 @@ function resolveWorkspacePath(relativePath: string): string {
   }
 
   return resolved;
+}
+
+function normalizeRouteEntryTruth(chatGuid: string, entry: RouteEntry): RouteEntry {
+  const channel = isValidRouteChannel(entry.channel) ? entry.channel : resolveRouteChannel(chatGuid);
+  const externalChatId = (
+    entry.externalChatId
+    ?? entry.chatId
+    ?? resolveRouteExternalChatId(chatGuid, channel)
+  ).trim();
+
+  return {
+    ...entry,
+    chatGuid,
+    channel,
+    externalChatId,
+    // 保留 chatId 作为旧字段别名，但真相由 externalChatId 显式承载
+    chatId: externalChatId,
+  };
 }
 
 // ============================================
@@ -186,9 +254,14 @@ export function loadRoutes(): RouteStoreData {
         changed = true;
       }
 
-      // 兜底：确保 chatGuid key 与 entry.chatGuid 一致
-      if (entry.chatGuid !== chatGuid) {
-        entry.chatGuid = chatGuid;
+      const normalizedEntry = normalizeRouteEntryTruth(chatGuid, entry);
+      if (
+        normalizedEntry.chatGuid !== entry.chatGuid
+        || normalizedEntry.channel !== entry.channel
+        || normalizedEntry.externalChatId !== entry.externalChatId
+        || normalizedEntry.chatId !== entry.chatId
+      ) {
+        data.routes[chatGuid] = normalizedEntry;
         changed = true;
       }
     }
@@ -212,6 +285,16 @@ export function saveRoutes(data: RouteStoreData): void {
   const tempPath = getRoutesFilePath() + TEMP_FILE_SUFFIX;
 
   try {
+    const normalizedRoutes = Object.fromEntries(
+      Object.entries(data.routes).map(([chatGuid, entry]) => {
+        const normalizedEntry = normalizeRouteEntryTruth(chatGuid, entry);
+        if (!isRouteEntryShape(normalizedEntry)) {
+          throw new Error(`无效的 RouteEntry: ${chatGuid}`);
+        }
+        return [chatGuid, normalizedEntry];
+      }),
+    );
+
     // 确保目录存在
     const dir = path.dirname(getRoutesFilePath());
     if (!fs.existsSync(dir)) {
@@ -219,7 +302,10 @@ export function saveRoutes(data: RouteStoreData): void {
     }
 
     // 写入临时文件
-    fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), "utf8");
+    fs.writeFileSync(tempPath, JSON.stringify({
+      ...data,
+      routes: normalizedRoutes,
+    }, null, 2), "utf8");
 
     // 原子重命名
     fs.renameSync(tempPath, getRoutesFilePath());
@@ -253,7 +339,7 @@ export function getRouteByChatId(chatId: string): RouteEntry | null {
 
   // 归一化匹配
   for (const entry of Object.values(data.routes)) {
-    if (entry.chatId === normalized || entry.chatGuid === chatId) {
+    if ((entry.externalChatId ?? entry.chatId) === normalized || entry.chatGuid === chatId) {
       return entry;
     }
   }
@@ -266,7 +352,7 @@ export function getRouteByChatId(chatId: string): RouteEntry | null {
 
   const suffix = normalized.slice(-8); // 取后 8 位
   for (const entry of Object.values(data.routes)) {
-    const entryNormalized = entry.chatGuid ? normalizeChatId(entry.chatGuid) : "";
+    const entryNormalized = entry.externalChatId ?? entry.chatId ?? "";
     if (entryNormalized.slice(-8) === suffix || entryNormalized.endsWith(normalized)) {
       return entry;
     }
@@ -281,15 +367,15 @@ export function getRouteByChatId(chatId: string): RouteEntry | null {
  * 如果 chatGuid 已存在，更新；否则新增
  */
 export function setRoute(chatGuid: string, entry: RouteEntry): void {
-  if (!isRouteEntryShape(entry)) {
+  const normalizedEntry = normalizeRouteEntryTruth(chatGuid, entry);
+  if (!isRouteEntryShape(normalizedEntry)) {
     throw new Error(`无效的 RouteEntry: ${chatGuid}`);
   }
 
   const data = loadRoutes();
 
   data.routes[chatGuid] = {
-    ...entry,
-    chatGuid,
+    ...normalizedEntry,
     updatedAt: new Date().toISOString(),
   };
 
@@ -337,7 +423,9 @@ export function createRoute(
   const identity = ensureWorkspaceIdentity(workspacePath, options?.label || relativePath);
   const entry: RouteEntry = {
     chatGuid,
-    chatId: normalizeChatId(chatGuid),
+    channel: resolveRouteChannel(chatGuid),
+    externalChatId: resolveRouteExternalChatId(chatGuid),
+    chatId: resolveRouteExternalChatId(chatGuid),
     workspacePath,
     workspaceUid: identity.workspaceUid,
     label: options?.label || relativePath,

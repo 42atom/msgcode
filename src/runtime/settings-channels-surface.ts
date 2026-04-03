@@ -28,6 +28,8 @@ export interface SettingsChannelsWorkspaceOption {
 }
 
 export interface SettingsChannelsFeishuBindingItem {
+  channel: RouteEntry["channel"];
+  externalChatId: string;
   chatGuid: string;
   chatId: string;
   workspacePath: string;
@@ -56,7 +58,7 @@ export interface SettingsChannelsSurfaceData {
 }
 
 function isFeishuRoute(entry: RouteEntry): boolean {
-  return entry.chatGuid.startsWith("feishu:") || entry.chatId?.startsWith("feishu:") === true;
+  return entry.channel === "feishu";
 }
 
 function resolveFeishuStatus(
@@ -136,8 +138,10 @@ export async function readSettingsChannelsSurface(): Promise<{
   const bindings = Object.values(routes.routes)
     .filter(isFeishuRoute)
     .map((entry) => ({
+      channel: entry.channel,
+      externalChatId: entry.externalChatId ?? entry.chatId ?? "",
       chatGuid: entry.chatGuid,
-      chatId: entry.chatId ?? entry.chatGuid,
+      chatId: entry.chatId ?? entry.externalChatId ?? entry.chatGuid,
       workspacePath: entry.workspacePath,
       workspaceLabel: entry.label?.trim() || path.basename(entry.workspacePath),
       status: entry.status,

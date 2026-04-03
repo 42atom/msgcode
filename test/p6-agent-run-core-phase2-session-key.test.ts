@@ -99,6 +99,24 @@ describe("Phase 2: Run Core Session Key", () => {
     expect(messageSession.sessionKey).toContain("session:v1:imessage:");
   });
 
+  it("session resolver 应优先使用 route 显式 channel，而不是把 Feishu 外部 chatId 误判成 imessage", async () => {
+    const { resolveSession } = await import("../src/runtime/session-key.js");
+
+    const workspacePath = path.join(tmpDir, "workspace-feishu-binding");
+    fs.mkdirSync(workspacePath, { recursive: true });
+    writeActiveRoute(routePath, "feishu:oc_session_binding", workspacePath);
+
+    const session = resolveSession({
+      source: "message",
+      chatId: "oc_session_binding",
+    });
+
+    expect(session.channel).toBe("feishu");
+    expect(session.normalizedChatId).toBe("feishu:oc_session_binding");
+    expect(session.sessionKey).toContain("session:v1:feishu:");
+    expect(session.workspacePath).toBe(workspacePath);
+  });
+
   it("每条 run lifecycle 记录都应包含稳定 sessionKey", async () => {
     const { beginRun } = await import("../src/runtime/run-store.js");
 
