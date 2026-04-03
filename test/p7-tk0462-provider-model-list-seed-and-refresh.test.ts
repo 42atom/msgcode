@@ -127,6 +127,127 @@ describe("tk0462: provider model list seed and refresh", () => {
     });
   });
 
+  it("keeps unsaved draft model edits when refresh persists discovered models", async () => {
+    const root = await makeTempRoot();
+    tempRoots.push(root);
+    const configDir = path.join(root, "config");
+    process.env.MSGCODE_CONFIG_DIR = configDir;
+
+    await writeProvidersConfig(buildDefaultProvidersConfig());
+    await writeAgentDefaultsConfig(buildDefaultAgentDefaultsConfig());
+
+    const { runPatchSettingsProviders, runProbeSettingsProvider } = await loadElectronMain();
+
+    await runPatchSettingsProviders({
+      providerId: "openai",
+      provider: {
+        id: "openai",
+        name: "OpenAI",
+        kind: "api",
+        protocol: "openai-compatible",
+        baseUrl: "https://api.openai.com",
+        apiKeys: [
+          {
+            id: "primary",
+            label: "Primary",
+            apiKey: "draft-openai-key",
+            enabled: true,
+          },
+        ],
+        enabled: true,
+        fallbackTextModel: "gpt-5.4",
+        models: [
+          {
+            id: "gpt-5.4",
+            name: "GPT-5.4",
+            enabled: true,
+            discovered: false,
+          },
+          {
+            id: "gpt-4.1-mini",
+            name: "GPT-4.1 Mini",
+            enabled: true,
+            discovered: false,
+          },
+        ],
+      },
+    });
+
+    await runProbeSettingsProvider(
+      {
+        providerId: "openai",
+        persistModels: true,
+        provider: {
+          id: "openai",
+          name: "OpenAI",
+          kind: "api",
+          protocol: "openai-compatible",
+          baseUrl: "https://api.openai.com",
+          apiKeys: [
+            {
+              id: "primary",
+              label: "Primary",
+              apiKey: "draft-openai-key",
+              enabled: true,
+            },
+          ],
+          enabled: true,
+          fallbackTextModel: "gpt-5.4",
+          models: [
+            {
+              id: "gpt-5.4",
+              name: "GPT-5.4",
+              enabled: false,
+              discovered: false,
+            },
+            {
+              id: "gpt-4.1-mini",
+              name: "GPT-4.1 Mini",
+              enabled: true,
+              discovered: false,
+            },
+            {
+              id: "custom-preview",
+              name: "Custom Preview",
+              enabled: true,
+              discovered: false,
+            },
+          ],
+        },
+      },
+      {
+        probeProvider: async () => ({
+          providerId: "openai",
+          kind: "api",
+          status: "ok",
+          message: "connected",
+          latencyMs: 8,
+          checkedAtMs: 1_712_345_678_111,
+          modelCount: 2,
+          suggestedTextModel: "gpt-5.4",
+          models: [
+            { id: "gpt-5.4", label: "GPT-5.4" },
+            { id: "gpt-4.1-mini", label: "GPT-4.1 Mini" },
+          ],
+        }),
+      },
+    );
+
+    const refreshedProviders = JSON.parse(await fs.readFile(getProvidersConfigPath(), "utf8"));
+    expect(refreshedProviders.providers.openai.models["gpt-5.4"]).toEqual({
+      id: "gpt-5.4",
+      name: "GPT-5.4",
+      enabled: false,
+      discovered: true,
+    });
+    expect(refreshedProviders.providers.openai.models["custom-preview"]).toEqual({
+      id: "custom-preview",
+      name: "Custom Preview",
+      enabled: true,
+      discovered: false,
+    });
+  });
+
   it("keeps provider settings, main composer, and capability preferences on provider.models truth", async () => {
     const [providerEditorSource, mainPageSource, capabilityPageSource] = await Promise.all([
       fs.readFile(

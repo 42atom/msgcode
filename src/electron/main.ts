@@ -1520,6 +1520,17 @@ export function normalizeProbeSettingsProviderRequest(
     if (typeof enabled === "boolean") {
       providerPatch.enabled = enabled;
     }
+    const fallbackTextModel = normalizeOptionalTextField(
+      "provider probe.fallbackTextModel",
+      request.provider.fallbackTextModel,
+    );
+    if (typeof fallbackTextModel !== "undefined") {
+      providerPatch.fallbackTextModel = fallbackTextModel;
+    }
+    const models = normalizeProviderModelsPatch("provider probe.models", request.provider.models);
+    if (typeof models !== "undefined") {
+      providerPatch.models = models;
+    }
 
     if (Object.keys(providerPatch).length > 0) {
       probeRequest.provider = providerPatch;
@@ -3047,7 +3058,7 @@ export async function runProbeSettingsProvider(
             normalizeOptionalTrimmedString("provider.fallbackTextModel", mergedRecord.fallbackTextModel)
               ?? result.suggestedTextModel
               ?? resolvePreferredProviderTextModel(mergedRecord),
-          models: buildDiscoveredProviderModels(result.models, record.models),
+          models: buildDiscoveredProviderModels(result.models, mergedRecord.models),
         },
       },
     };
