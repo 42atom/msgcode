@@ -14,9 +14,11 @@
   import searchLineIcon from "$lib/assets/icons/search-line.svg";
   import settingsLineIcon from "$lib/assets/icons/settings-line.svg";
   import workspaceLineIcon from "$lib/assets/icons/workspace-line.svg";
+  import WorkspaceContactsPanel from "$lib/components/main/workspace-contacts-panel.svelte";
   import type {
     SettingsEnvelope,
     ThreadSurfaceSection,
+    WorkspacePeopleEnvelope,
     WorkspaceTreeItem,
   } from "$lib/types.js";
   import {
@@ -146,6 +148,7 @@
         mainWindow.selectedThreadId = "";
         mainWindow.thread = null;
         mainWindow.shared = null;
+        mainWindow.people = null;
         mainWindow.loadState = "loaded";
         return;
       }
@@ -175,17 +178,24 @@
     mainWindow.loadingError = null;
 
     if (!threadId) {
-      const shared = await bridge.runCommand<typeof mainWindow.shared>({
-        command: "shared",
-        workspace: workspaceName,
-      });
+      const [shared, people] = await Promise.all([
+        bridge.runCommand<typeof mainWindow.shared>({
+          command: "shared",
+          workspace: workspaceName,
+        }),
+        bridge.runCommand<WorkspacePeopleEnvelope>({
+          command: "people",
+          workspace: workspaceName,
+        }),
+      ]);
       mainWindow.thread = null;
       mainWindow.shared = shared ?? null;
+      mainWindow.people = people ?? null;
       mainWindow.loadState = "loaded";
       return;
     }
 
-    const [thread, shared] = await Promise.all([
+    const [thread, shared, people] = await Promise.all([
       bridge.runCommand<typeof mainWindow.thread>({
         command: "thread",
         workspace: workspaceName,
@@ -195,10 +205,15 @@
         command: "shared",
         workspace: workspaceName,
       }),
+      bridge.runCommand<WorkspacePeopleEnvelope>({
+        command: "people",
+        workspace: workspaceName,
+      }),
     ]);
 
     mainWindow.thread = thread ?? null;
     mainWindow.shared = shared ?? null;
+    mainWindow.people = people ?? null;
     mainWindow.loadState = "loaded";
   }
 
@@ -209,6 +224,7 @@
 
     mainWindow.loadState = "loading";
     mainWindow.thread = null;
+    mainWindow.people = null;
 
     try {
       await hydrateWorkspaceSurface(
@@ -1157,6 +1173,7 @@
           <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4">
             {#if mainWindow.section === "workspace"}
               {@const workspaceInfoKey = observerSectionKey("workspace-info")}
+              {@const contactsInfoKey = observerSectionKey("contacts-info")}
               {@const threadInfoKey = observerSectionKey("thread-info")}
               {@const activeWorkspace = selectedWorkspaceItem()}
               {@const statusEntries = recentStatusEntries()}
@@ -1234,6 +1251,13 @@
                     </div>
                   {/if}
                 </section>
+
+                <WorkspaceContactsPanel
+                  collapsed={isCollapsed(contactsInfoKey)}
+                  envelope={mainWindow.people}
+                  onToggle={() => toggleSection(contactsInfoKey)}
+                  {fmtDate}
+                />
 
                 <section class="overflow-hidden border-b border-black/8 bg-transparent">
                   <button

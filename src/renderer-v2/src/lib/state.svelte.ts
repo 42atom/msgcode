@@ -6,6 +6,7 @@ import type {
   WorkspaceTreeEnvelope,
   ThreadEnvelope,
   SharedEnvelope,
+  WorkspacePeopleEnvelope,
 } from "./types.js";
 
 // 三栏面板加载状态
@@ -16,6 +17,7 @@ export interface MainWindowState {
   workspaceTree: WorkspaceTreeEnvelope;
   thread: ThreadEnvelope | null;
   shared: SharedEnvelope | null;
+  people: WorkspacePeopleEnvelope | null;
   selectedWorkspace: string;
   selectedWorkspacePath: string;
   selectedThreadId: string;
@@ -29,6 +31,7 @@ export const mainWindow = $state<MainWindowState>({
   workspaceTree: {},
   thread: null,
   shared: null,
+  people: null,
   selectedWorkspace: "",
   selectedWorkspacePath: "",
   selectedThreadId: "",
