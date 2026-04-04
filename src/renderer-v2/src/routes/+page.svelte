@@ -243,20 +243,12 @@
       return;
     }
 
-    mainWindow.selectedWorkspace = workspace.name;
-    mainWindow.selectedWorkspacePath = workspace.path;
-    mainWindow.selectedThreadId = threadId;
-    mainWindow.loadingError = null;
     mainWindow.loadState = "loading";
+    mainWindow.thread = null;
+    mainWindow.people = null;
 
     try {
-      const thread = await bridge.runCommand<typeof mainWindow.thread>({
-        command: "thread",
-        workspace: workspace.name,
-        threadId,
-      });
-      mainWindow.thread = thread ?? null;
-      mainWindow.loadState = "loaded";
+      await hydrateWorkspaceSurface(workspace.name, workspace.path, threadId);
     } catch (error) {
       mainWindow.loadingError = error instanceof Error ? error.message : String(error);
       mainWindow.loadState = "error";

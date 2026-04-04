@@ -130,4 +130,25 @@ describe("tk0455: renderer-v2 workspace contacts first slice", () => {
     expect(contactsPanelSource).toContain("workspace-local 真相");
     expect(contactsPanelSource).not.toContain("我的身份");
   });
+
+  it("refreshes workspace contacts through the same hydrate path when switching to another workspace thread", async () => {
+    const rootPageSource = await fs.readFile(
+      path.join(process.cwd(), "src/renderer-v2/src/routes/+page.svelte"),
+      "utf8",
+    );
+
+    const selectThreadStart = rootPageSource.indexOf(
+      "async function selectThread(workspace: WorkspaceTreeItem, threadId: string): Promise<void> {",
+    );
+    const createWorkspaceStart = rootPageSource.indexOf(
+      "async function createWorkspaceFromHeader(): Promise<void> {",
+    );
+    expect(selectThreadStart).toBeGreaterThan(-1);
+    expect(createWorkspaceStart).toBeGreaterThan(selectThreadStart);
+
+    const selectThreadSource = rootPageSource.slice(selectThreadStart, createWorkspaceStart);
+    expect(selectThreadSource).toContain("mainWindow.people = null;");
+    expect(selectThreadSource).toContain("await hydrateWorkspaceSurface(workspace.name, workspace.path, threadId);");
+    expect(selectThreadSource).not.toContain('command: "thread"');
+  });
 });
