@@ -16,14 +16,12 @@ import {
   getConflictMode,
   getPolicyMode,
   getTmuxClient,
-  loadWorkspaceConfig,
-  saveWorkspaceConfig,
-  setAgentProvider,
   setBranchProvider,
   setBranchModel,
   setConflictMode,
   setPolicyMode,
   setRuntimeKind,
+  setRuntimeLane,
   setTmuxClient,
   type BackendLane,
   type ConflictMode,
@@ -36,31 +34,29 @@ import {
   type LocalAgentBackendId,
 } from "../local-backend/registry.js";
 import {
-  readAgentDefaultsConfig,
+  resolveProviderRecord,
   resolveConfiguredApiProviderId,
   resolveConfiguredLocalProviderId,
-  writeAgentDefaultsConfig,
-  type UserAgentDefaultsConfig,
 } from "../config/user-config.js";
 import { resolveCommandRoute } from "./workspace-resolver.js";
+import { patchThreadRuntime, resolveEffectiveThreadRuntime, type ThreadRuntimeState } from "../runtime/thread-store.js";
 
 type ApiProviderId = "minimax" | "deepseek" | "openai";
-type ActiveAgentProvider = "agent-backend" | ApiProviderId;
 
 const DEFAULT_LOCAL_APP: LocalAgentBackendId = "lmstudio";
 const DEFAULT_API_PROVIDER: ApiProviderId = "minimax";
 const DEFAULT_TMUX_CLIENT: TmuxClient = "codex";
 
-function normalizeRequestedApiProvider(input: string): ApiProviderId | null {
-  const value = input.trim().toLowerCase();
+function normalizeRequestedApiProvider(input?: string): ApiProviderId | null {
+  const value = (input || "").trim().toLowerCase();
   if (value === "minimax" || value === "deepseek" || value === "openai") {
     return value;
   }
   return null;
 }
 
-function normalizeRequestedLocalBackend(input: string): LocalAgentBackendId | null {
-  const value = input.trim().toLowerCase();
+function normalizeRequestedLocalBackend(input?: string): LocalAgentBackendId | null {
+  const value = (input || "").trim().toLowerCase();
   if (value === "lmstudio" || value === "omlx") {
     return normalizeLocalAgentBackendId(value);
   }
@@ -95,43 +91,27 @@ function isSupportedTtsModelOverride(value: string): boolean {
   return normalized === "" || normalized === "qwen";
 }
 
-async function patchAgentDefaults(
-  mutate: (config: UserAgentDefaultsConfig) => void,
-): Promise<void> {
-  const next = readAgentDefaultsConfig();
-  mutate(next);
-  await writeAgentDefaultsConfig(next);
-}
-
 function getConfiguredLocalApp(): LocalAgentBackendId {
-  const configured = normalizeRequestedLocalBackend(resolveConfiguredLocalProviderId());
+  let configured: LocalAgentBackendId | null = null;
+  try {
+    configured = normalizeRequestedLocalBackend(resolveConfiguredLocalProviderId());
+  } catch {
+    configured = null;
+  }
   return configured || DEFAULT_LOCAL_APP;
 }
 
-async function setConfiguredLocalApp(localApp: LocalAgentBackendId): Promise<void> {
-  await patchAgentDefaults((config) => {
-    config.defaults.local.provider = localApp;
-  });
-}
-
 function getConfiguredApiProvider(): ApiProviderId {
-  const configured = normalizeRequestedApiProvider(resolveConfiguredApiProviderId());
+  let configured: ApiProviderId | null = null;
+  try {
+    configured = normalizeRequestedApiProvider(resolveConfiguredApiProviderId());
+  } catch {
+    configured = null;
+  }
   if (configured) {
     return configured;
   }
   return DEFAULT_API_PROVIDER;
-}
-
-async function setConfiguredApiProvider(provider: ApiProviderId): Promise<void> {
-  await patchAgentDefaults((config) => {
-    config.defaults.api.provider = provider;
-  });
-}
-
-async function setActiveAgentProvider(provider: ActiveAgentProvider): Promise<void> {
-  await patchAgentDefaults((config) => {
-    config.activeLane = provider === "agent-backend" ? "local" : "api";
-  });
 }
 
 function formatBranchModelValue(backend: BackendLane, model: string | undefined): string {
@@ -211,15 +191,85 @@ function resolveBoundWorkspace(chatId: string): { projectDir: string; label?: st
   };
 }
 
-async function buildModelStatus(projectDir: string): Promise<string> {
-  const backend = await getBackendLane(projectDir);
-  const localApp = (await getBranchProvider(projectDir, "local")) as LocalAgentBackendId | undefined || getConfiguredLocalApp();
-  const apiProvider = (await getBranchProvider(projectDir, "api")) as ApiProviderId | undefined || getConfiguredApiProvider();
-  const tmuxClient = getTmuxClientLabel(await getTmuxClient(projectDir));
+function resolveBackendLaneFromRuntime(runtime: ThreadRuntimeState): BackendLane {
+  if (runtime.kind === "tmux") {
+    return "tmux";
+  }
+
+  const providerId = runtime.provider.trim();
+  if (!providerId || providerId === "agent-backend" || providerId === "lmstudio" || providerId === "omlx") {
+    return "local";
+  }
+
+  try {
+    return resolveProviderRecord(providerId).kind === "api" ? "api" : "local";
+  } catch {
+    return normalizeRequestedApiProvider(providerId) ? "api" : "local";
+  }
+}
+
+async function tryReadThreadRuntime(
+  projectDir: string,
+  chatId: string,
+): Promise<{ runtime: ThreadRuntimeState; source: "thread" | "workspace"; hasThread: boolean }> {
+  const resolved = await resolveEffectiveThreadRuntime({
+    workspacePath: projectDir,
+    chatId,
+  });
+  return {
+    runtime: resolved.runtime,
+    source: resolved.source,
+    hasThread: resolved.source === "thread" && Boolean(resolved.threadInfo),
+  };
+}
+
+async function patchThreadRuntimeByChatId(
+  projectDir: string,
+  chatId: string,
+  runtime: Partial<ThreadRuntimeState>,
+) : Promise<"thread" | "workspace"> {
+  const resolved = await tryReadThreadRuntime(projectDir, chatId);
+  if (!resolved.hasThread) {
+    return "workspace";
+  }
+
+  await patchThreadRuntime({
+    workspacePath: projectDir,
+    chatId,
+    runtime,
+  });
+  return "thread";
+}
+
+async function readWorkspaceBranchProvider(
+  projectDir: string,
+  lane: ModelLane,
+): Promise<string | undefined> {
+  try {
+    return await getBranchProvider(projectDir, lane);
+  } catch {
+    return undefined;
+  }
+}
+
+async function buildModelStatus(projectDir: string, chatId: string): Promise<string> {
+  const resolved = await tryReadThreadRuntime(projectDir, chatId);
+  const backend = resolveBackendLaneFromRuntime(resolved.runtime);
+  const workspaceLocalProvider = await readWorkspaceBranchProvider(projectDir, "local");
+  const workspaceApiProvider = await readWorkspaceBranchProvider(projectDir, "api");
+  const localApp = (backend === "local"
+    ? normalizeRequestedLocalBackend(resolved.runtime.provider)
+    : null) || workspaceLocalProvider as LocalAgentBackendId | undefined || getConfiguredLocalApp();
+  const apiProvider = (backend === "api"
+    ? normalizeRequestedApiProvider(resolved.runtime.provider)
+    : null) || workspaceApiProvider as ApiProviderId | undefined || getConfiguredApiProvider();
+  const tmuxClient = backend === "tmux"
+    ? getTmuxClientLabel(normalizeRequestedTmuxClient(resolved.runtime.provider) || "none")
+    : getTmuxClientLabel(await getTmuxClient(projectDir));
   const conflictMode = await getConflictMode(projectDir);
 
   const lane = backend === "tmux" ? null : backend;
-  const textModel = lane ? await getBranchModel(projectDir, lane, "text") : undefined;
+  const textModel = lane ? resolved.runtime.model || undefined : undefined;
   const visionModel = backend === "tmux"
     ? undefined
     : await getBranchModel(projectDir, "local", "vision");
@@ -267,16 +317,19 @@ async function handleModelFieldCommand(
     };
   }
 
-  const backend = await getBackendLane(bound.projectDir);
+  const resolvedRuntime = await tryReadThreadRuntime(bound.projectDir, chatId);
+  const backend = resolveBackendLaneFromRuntime(resolvedRuntime.runtime);
   if (args.length === 0) {
     if (backend === "tmux") {
       return { success: true, message: renderModelFieldMessage(slot, backend) };
     }
-    const currentValue = await getBranchModel(
-      bound.projectDir,
-      slot === "vision" ? "local" : backend,
-      slot
-    );
+    const currentValue = slot === "text"
+      ? resolvedRuntime.runtime.model || undefined
+      : await getBranchModel(
+          bound.projectDir,
+          slot === "vision" ? "local" : backend,
+          slot,
+        );
     return {
       success: true,
       message: renderModelFieldMessage(slot, backend, currentValue),
@@ -306,8 +359,15 @@ async function handleModelFieldCommand(
   }
 
   const effectiveLane: ModelLane = slot === "vision" ? "local" : backend;
-  await setBranchModel(bound.projectDir, effectiveLane, slot, normalized);
-  const savedValue = await getBranchModel(bound.projectDir, effectiveLane, slot);
+  let savedValue: string | undefined;
+
+  if (slot === "text" && await patchThreadRuntimeByChatId(bound.projectDir, chatId, { model: normalized }) === "thread") {
+    const nextRuntime = await tryReadThreadRuntime(bound.projectDir, chatId);
+    savedValue = nextRuntime.runtime.model || undefined;
+  } else {
+    await setBranchModel(bound.projectDir, effectiveLane, slot, normalized);
+    savedValue = await getBranchModel(bound.projectDir, effectiveLane, slot);
+  }
 
   return {
     success: true,
@@ -334,9 +394,10 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
   }
 
   if (args.length === 0) {
+    const resolvedRuntime = await tryReadThreadRuntime(bound.projectDir, chatId);
     return {
       success: true,
-      message: renderBackendStatusMessage(await getBackendLane(bound.projectDir)),
+      message: renderBackendStatusMessage(resolveBackendLaneFromRuntime(resolvedRuntime.runtime)),
     };
   }
 
@@ -351,9 +412,15 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
   if (target === "tmux") {
     const blocked = await ensureTmuxAllowed(bound.projectDir);
     if (blocked) return blocked;
-    await setRuntimeKind(bound.projectDir, "tmux");
     const currentClient = getTmuxClientLabel(await getTmuxClient(bound.projectDir));
-    await setTmuxClient(bound.projectDir, currentClient);
+    if ((await patchThreadRuntimeByChatId(bound.projectDir, chatId, {
+      kind: "tmux",
+      provider: currentClient,
+      tmuxClient: currentClient,
+    })) === "workspace") {
+      await setRuntimeKind(bound.projectDir, "tmux");
+      await setTmuxClient(bound.projectDir, currentClient);
+    }
     return {
       success: true,
       message: [
@@ -365,13 +432,18 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
     };
   }
 
-  await setRuntimeKind(bound.projectDir, "agent");
-
   if (target === "local") {
-    const localApp = getConfiguredLocalApp();
-    await setConfiguredLocalApp(localApp);
-    await setActiveAgentProvider("agent-backend");
-    await setAgentProvider(bound.projectDir, "agent-backend");
+    const localApp = normalizeRequestedLocalBackend(await readWorkspaceBranchProvider(bound.projectDir, "local"))
+      || getConfiguredLocalApp();
+    if ((await patchThreadRuntimeByChatId(bound.projectDir, chatId, {
+      kind: "agent",
+      provider: localApp,
+      tmuxClient: undefined,
+    })) === "workspace") {
+      await setRuntimeKind(bound.projectDir, "agent");
+      await setRuntimeLane(bound.projectDir, "local");
+      await setBranchProvider(bound.projectDir, "local", localApp);
+    }
     return {
       success: true,
       message: [
@@ -383,10 +455,17 @@ export async function handleBackendCommand(options: CommandHandlerOptions): Prom
     };
   }
 
-  const apiProvider = getConfiguredApiProvider();
-  await setConfiguredApiProvider(apiProvider);
-  await setActiveAgentProvider(apiProvider);
-  await setAgentProvider(bound.projectDir, apiProvider);
+  const apiProvider = normalizeRequestedApiProvider(await readWorkspaceBranchProvider(bound.projectDir, "api"))
+    || getConfiguredApiProvider();
+  if ((await patchThreadRuntimeByChatId(bound.projectDir, chatId, {
+    kind: "agent",
+    provider: apiProvider,
+    tmuxClient: undefined,
+  })) === "workspace") {
+    await setRuntimeKind(bound.projectDir, "agent");
+    await setRuntimeLane(bound.projectDir, "api");
+    await setBranchProvider(bound.projectDir, "api", apiProvider);
+  }
   return {
     success: true,
     message: [
@@ -409,9 +488,13 @@ export async function handleLocalCommand(options: CommandHandlerOptions): Promis
   }
 
   if (args.length === 0) {
+    const resolvedRuntime = await tryReadThreadRuntime(bound.projectDir, chatId);
+    const currentValue = resolveBackendLaneFromRuntime(resolvedRuntime.runtime) === "local"
+      ? normalizeRequestedLocalBackend(resolvedRuntime.runtime.provider) || getConfiguredLocalApp()
+      : getConfiguredLocalApp();
     return {
       success: true,
-      message: renderLocalStatusMessage(getConfiguredLocalApp()),
+      message: renderLocalStatusMessage(currentValue),
     };
   }
 
@@ -423,13 +506,15 @@ export async function handleLocalCommand(options: CommandHandlerOptions): Promis
     };
   }
 
-  await setConfiguredLocalApp(requested);
-  await setBranchProvider(bound.projectDir, "local", requested);
-  const backend = await getBackendLane(bound.projectDir);
-  if (backend === "local") {
-    await setActiveAgentProvider("agent-backend");
-    await setAgentProvider(bound.projectDir, "agent-backend");
+  const patchTarget = await patchThreadRuntimeByChatId(bound.projectDir, chatId, {
+    kind: "agent",
+    provider: requested,
+    tmuxClient: undefined,
+  });
+  if (patchTarget === "workspace") {
+    await setBranchProvider(bound.projectDir, "local", requested);
   }
+  const backend = resolveBackendLaneFromRuntime((await tryReadThreadRuntime(bound.projectDir, chatId)).runtime);
 
   return {
     success: true,
@@ -453,9 +538,13 @@ export async function handleApiCommand(options: CommandHandlerOptions): Promise<
   }
 
   if (args.length === 0) {
+    const resolvedRuntime = await tryReadThreadRuntime(bound.projectDir, chatId);
+    const currentValue = resolveBackendLaneFromRuntime(resolvedRuntime.runtime) === "api"
+      ? normalizeRequestedApiProvider(resolvedRuntime.runtime.provider) || getConfiguredApiProvider()
+      : getConfiguredApiProvider();
     return {
       success: true,
-      message: renderApiStatusMessage(getConfiguredApiProvider()),
+      message: renderApiStatusMessage(currentValue),
     };
   }
 
@@ -467,13 +556,15 @@ export async function handleApiCommand(options: CommandHandlerOptions): Promise<
     };
   }
 
-  await setConfiguredApiProvider(requested);
-  await setBranchProvider(bound.projectDir, "api", requested);
-  const backend = await getBackendLane(bound.projectDir);
-  if (backend === "api") {
-    await setActiveAgentProvider(requested);
-    await setAgentProvider(bound.projectDir, requested);
+  const patchTarget = await patchThreadRuntimeByChatId(bound.projectDir, chatId, {
+    kind: "agent",
+    provider: requested,
+    tmuxClient: undefined,
+  });
+  if (patchTarget === "workspace") {
+    await setBranchProvider(bound.projectDir, "api", requested);
   }
+  const backend = resolveBackendLaneFromRuntime((await tryReadThreadRuntime(bound.projectDir, chatId)).runtime);
 
   return {
     success: true,
@@ -497,9 +588,13 @@ export async function handleTmuxCommand(options: CommandHandlerOptions): Promise
   }
 
   if (args.length === 0) {
+    const resolvedRuntime = await tryReadThreadRuntime(bound.projectDir, chatId);
+    const currentValue = resolveBackendLaneFromRuntime(resolvedRuntime.runtime) === "tmux"
+      ? getTmuxClientLabel(normalizeRequestedTmuxClient(resolvedRuntime.runtime.provider) || "none")
+      : getTmuxClientLabel(await getTmuxClient(bound.projectDir));
     return {
       success: true,
-      message: renderTmuxStatusMessage(getTmuxClientLabel(await getTmuxClient(bound.projectDir))),
+      message: renderTmuxStatusMessage(currentValue),
     };
   }
 
@@ -511,13 +606,19 @@ export async function handleTmuxCommand(options: CommandHandlerOptions): Promise
     };
   }
 
-  const backend = await getBackendLane(bound.projectDir);
+  const backend = resolveBackendLaneFromRuntime((await tryReadThreadRuntime(bound.projectDir, chatId)).runtime);
   if (backend === "tmux") {
     const blocked = await ensureTmuxAllowed(bound.projectDir);
     if (blocked) return blocked;
   }
 
-  await setTmuxClient(bound.projectDir, requested);
+  if ((await patchThreadRuntimeByChatId(bound.projectDir, chatId, {
+    kind: "tmux",
+    provider: requested,
+    tmuxClient: requested,
+  })) === "workspace") {
+    await setTmuxClient(bound.projectDir, requested);
+  }
 
   return {
     success: true,
@@ -559,7 +660,7 @@ export async function handleModelCommand(options: CommandHandlerOptions): Promis
     }
     return {
       success: true,
-      message: await buildModelStatus(bound.projectDir),
+      message: await buildModelStatus(bound.projectDir, options.chatId),
     };
   }
 

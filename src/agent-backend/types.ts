@@ -265,6 +265,7 @@ export interface AgentRoutedChatOptions {
     prompt: string;
     system?: string;
     workspacePath?: string;
+    chatId?: string;
     agentProvider?: string; // P5.7-R8b: 当前工作区后端
     windowMessages?: Array<{ role: string; content?: string }>;
     workstateContext?: string;

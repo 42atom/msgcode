@@ -3,6 +3,7 @@ import type {
   AppearanceSettings,
   InputSettings,
   NotificationSettings,
+  SettingsLanguage,
   WindowSettings,
 } from "../config/settings.js";
 
@@ -41,6 +42,7 @@ export interface OpenSettingsWindowRequest {
 }
 
 export interface CreateWorkspaceRequest {
+  workspaceRoot?: string;
   name?: string;
 }
 
@@ -55,10 +57,15 @@ export interface SetWorkspaceMemoryEnabledRequest {
 }
 
 export interface PatchGlobalSettingsRequest {
+  language?: SettingsLanguage;
   appearance?: Partial<AppearanceSettings>;
   notifications?: Partial<NotificationSettings>;
   input?: Partial<InputSettings>;
   window?: Partial<WindowSettings>;
+}
+
+export interface PatchRuntimeGlobalWorkspaceRequest {
+  workspaceRoot: string;
 }
 
 export interface PatchSettingsProvidersRequest {
@@ -190,6 +197,17 @@ export interface PatchWorkspaceCapabilityRequest {
   clear?: boolean;
 }
 
+export interface PatchThreadRuntimeRequest {
+  workspacePath: string;
+  threadId: string;
+  runtime?: {
+    kind?: "agent" | "tmux";
+    provider?: string;
+    model?: string;
+  };
+  clearModel?: boolean;
+}
+
 export interface ThreadUpdateEvent {
   workspacePath: string;
   threadId: string;
@@ -225,6 +243,7 @@ export interface ThreadSurfaceBridge {
   createThread(request: CreateThreadRequest): Promise<unknown>;
   setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void>;
   patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown>;
+  patchRuntimeGlobalWorkspace(request: PatchRuntimeGlobalWorkspaceRequest): Promise<unknown>;
   patchSettingsProviders(request: PatchSettingsProvidersRequest): Promise<unknown>;
   probeSettingsProvider(request: ProbeSettingsProviderRequest): Promise<unknown>;
   patchSettingsChannelsFeishu(request: PatchSettingsChannelsFeishuRequest): Promise<unknown>;
@@ -234,6 +253,7 @@ export interface ThreadSurfaceBridge {
   readWorkspaceSettings(request: ReadWorkspaceSettingsRequest): Promise<unknown>;
   patchWorkspaceSettings(request: PatchWorkspaceSettingsRequest): Promise<unknown>;
   patchWorkspaceCapability(request: PatchWorkspaceCapabilityRequest): Promise<unknown>;
+  patchThreadRuntime(request: PatchThreadRuntimeRequest): Promise<unknown>;
   onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void;
 }
 
@@ -332,6 +352,10 @@ export function getPatchGlobalSettingsChannel(): "msgcode:thread-patch-global-se
   return "msgcode:thread-patch-global-settings";
 }
 
+export function getPatchRuntimeGlobalWorkspaceChannel(): "msgcode:thread-patch-runtime-global-workspace" {
+  return "msgcode:thread-patch-runtime-global-workspace";
+}
+
 export function getPatchSettingsProvidersChannel(): "msgcode:thread-patch-settings-providers" {
   return "msgcode:thread-patch-settings-providers";
 }
@@ -368,6 +392,10 @@ export function getPatchWorkspaceCapabilityChannel(): "msgcode:thread-patch-work
   return "msgcode:thread-patch-workspace-capability";
 }
 
+export function getPatchThreadRuntimeChannel(): "msgcode:thread-patch-runtime" {
+  return "msgcode:thread-patch-runtime";
+}
+
 export function getThreadUpdateChannel(): "msgcode:thread-updated" {
   return "msgcode:thread-updated";
 }
@@ -380,9 +408,11 @@ export function createThreadSurfaceBridge(
   memoryChannel = getSetWorkspaceMemoryEnabledChannel(),
   updateChannel = getThreadUpdateChannel(),
   settingsChannel = getPatchGlobalSettingsChannel(),
+  runtimeGlobalWorkspaceChannel = getPatchRuntimeGlobalWorkspaceChannel(),
   workspaceReadChannel = getReadWorkspaceSettingsChannel(),
   workspacePatchChannel = getPatchWorkspaceSettingsChannel(),
   workspaceCapabilityPatchChannel = getPatchWorkspaceCapabilityChannel(),
+  threadRuntimePatchChannel = getPatchThreadRuntimeChannel(),
   settingsWindowChannel = getOpenSettingsWindowChannel(),
   createWorkspaceChannel = getCreateWorkspaceChannel(),
   createThreadChannel = getCreateThreadChannel(),
@@ -419,6 +449,9 @@ export function createThreadSurfaceBridge(
     async patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown> {
       return await ipcInvoker.invoke(settingsChannel, request);
     },
+    async patchRuntimeGlobalWorkspace(request: PatchRuntimeGlobalWorkspaceRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(runtimeGlobalWorkspaceChannel, request);
+    },
     async patchSettingsProviders(request: PatchSettingsProvidersRequest): Promise<unknown> {
       return await ipcInvoker.invoke(providerSettingsChannel, request);
     },
@@ -445,6 +478,9 @@ export function createThreadSurfaceBridge(
     },
     async patchWorkspaceCapability(request: PatchWorkspaceCapabilityRequest): Promise<unknown> {
       return await ipcInvoker.invoke(workspaceCapabilityPatchChannel, request);
+    },
+    async patchThreadRuntime(request: PatchThreadRuntimeRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(threadRuntimePatchChannel, request);
     },
     onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void {
       if (!ipcInvoker.on || !ipcInvoker.off) {

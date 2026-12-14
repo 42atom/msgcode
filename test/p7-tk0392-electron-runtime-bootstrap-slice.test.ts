@@ -15,8 +15,10 @@ import {
   buildMainWindowChromeOptions,
   buildSettingsWindowChromeOptions,
   buildElectronDaemonTrayImageDataUrl,
+  finalizeElectronTrayImage,
   resolveElectronDaemonStatusLabel,
   resolveElectronTrayIconPath,
+  resolveElectronStartupGatePlan,
   resolvePrimaryDisplayCenteredBounds,
   applyElectronDebugSwitches,
   bindThreadUpdatePush,
@@ -61,8 +63,26 @@ describe("electron runtime bootstrap slice", () => {
     expect(buildPath).toBe("/tmp/msgcode/dist/renderer-v2/build/index.html");
   });
 
-  it("prefers bundled tray svg and turns it into a data url", () => {
+  it("prefers bundled tray png when present", () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-tray-icon-"));
+    const resourcesPath = path.join(tempRoot, "Resources");
+    const trayIconPath = path.join(resourcesPath, "topbar-icon.png");
+
+    try {
+      fs.mkdirSync(resourcesPath, { recursive: true });
+      fs.writeFileSync(
+        trayIconPath,
+        "fake png",
+      );
+
+      expect(resolveElectronTrayIconPath("file:///tmp/msgcode/dist/electron/main.js", resourcesPath)).toBe(trayIconPath);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to bundled tray svg and turns it into a data url", () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msgcode-tray-svg-"));
     const resourcesPath = path.join(tempRoot, "Resources");
     const trayIconPath = path.join(resourcesPath, "topbar-icon.svg");
 
@@ -81,6 +101,33 @@ describe("electron runtime bootstrap slice", () => {
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  it("marks the resized tray image as a template image", () => {
+    const calls: string[] = [];
+    const resizedImage = {
+      resize() {
+        throw new Error("should not resize twice");
+      },
+      setTemplateImage(flag: boolean) {
+        calls.push(`resized:setTemplateImage:${String(flag)}`);
+      },
+    };
+    const sourceImage = {
+      resize(size: { width: number; height: number }) {
+        calls.push(`source:resize:${size.width}x${size.height}`);
+        return resizedImage;
+      },
+      setTemplateImage(flag: boolean) {
+        calls.push(`source:setTemplateImage:${String(flag)}`);
+      },
+    };
+
+    expect(finalizeElectronTrayImage(sourceImage)).toBe(resizedImage);
+    expect(calls).toEqual([
+      "source:resize:18x18",
+      "resized:setTemplateImage:true",
+    ]);
   });
 
   it("builds renderer-v2 route urls for popup windows and main windows from the same contract", () => {
@@ -119,8 +166,8 @@ describe("electron runtime bootstrap slice", () => {
       "状态：异常",
       "详情：providers.json 缺少 lmstudio.baseUrl",
       "---",
-      "重启 msgcode",
-      "停止 msgcode",
+      "重启 Agata",
+      "停止 Agata",
       "---",
       "退出界面",
     ]);
@@ -157,6 +204,26 @@ describe("electron runtime bootstrap slice", () => {
     expect(resolveElectronDaemonStatusLabel("running")).toBe("运行中");
     expect(resolveElectronDaemonStatusLabel("error")).toBe("异常");
     expect(resolveElectronDaemonStatusLabel("stopped")).toBe("已停止");
+  });
+
+  it("routes first-run users to onboarding before waiting for daemon ready", () => {
+    expect(resolveElectronStartupGatePlan({ ready: false })).toEqual({
+      route: "/onboarding",
+      requiresDaemon: false,
+      daemonState: {
+        status: "stopped",
+        detail: "等待 first-run 配置完成。",
+      },
+    });
+
+    expect(resolveElectronStartupGatePlan({ ready: true })).toEqual({
+      route: "/",
+      requiresDaemon: true,
+      daemonState: {
+        status: "starting",
+        detail: "正在等待 daemon ready…",
+      },
+    });
   });
 
   it("opens Settings in a dedicated Electron window and keeps it reusable", async () => {
@@ -242,7 +309,7 @@ describe("electron runtime bootstrap slice", () => {
       {
         MSGCODE_ELECTRON_MAIN_ENTRY: "1",
       } as NodeJS.ProcessEnv,
-      ["/Applications/MsgCode.app/Contents/MacOS/Electron"],
+      ["/Applications/Agata.app/Contents/MacOS/Electron"],
       {
         ...process.versions,
         electron: "35.1.0",

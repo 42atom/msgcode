@@ -15,13 +15,18 @@ import {
 import {
   buildDefaultAgentDefaultsConfig,
   buildDefaultProvidersConfig,
+  buildDefaultRuntimeGlobalConfig,
   getAgentDefaultsConfigPath,
   getProvidersConfigPath,
+  getRuntimeGlobalConfigPath,
   readAgentDefaultsConfig,
   readProvidersConfig,
+  readRuntimeGlobalConfig,
   type UserAgentDefaultsConfig,
   type UserProvidersConfig,
+  type UserRuntimeGlobalConfig,
 } from "../config/user-config.js";
+import { getDefaultWorkspaceRootPath } from "../config/workspace-root.js";
 
 export interface SettingsGlobalSurfaceFile<T> {
   path: string;
@@ -32,7 +37,9 @@ export interface SettingsGlobalSurfaceFile<T> {
 
 export interface SettingsGlobalSurfaceData {
   configDir: string;
+  defaultWorkspaceRoot: string;
   settings: SettingsGlobalSurfaceFile<Settings>;
+  runtimeGlobal: SettingsGlobalSurfaceFile<UserRuntimeGlobalConfig>;
   providerCatalog: SettingsGlobalSurfaceFile<ProviderCatalogEntry[]>;
   providers: SettingsGlobalSurfaceFile<UserProvidersConfig>;
   agentDefaults: SettingsGlobalSurfaceFile<UserAgentDefaultsConfig>;
@@ -41,6 +48,7 @@ export interface SettingsGlobalSurfaceData {
 export type SettingsSurfaceSource =
   | "settings.json"
   | "src/config/provider-catalog.ts"
+  | "runtime_global.json"
   | "providers.json"
   | "agent_defaults.json"
   | "default"
@@ -55,6 +63,7 @@ export async function readSettingsGlobalSurface(): Promise<{
   const warnings: Diagnostic[] = [];
   const providerCatalogPath = getProviderCatalogPath();
   const providerCatalog = listProviderCatalog();
+  const defaultWorkspaceRoot = getDefaultWorkspaceRootPath();
 
   //// read settings.json truth
   const settingsPath = getSettingsPath();
@@ -81,6 +90,28 @@ export async function readSettingsGlobalSurface(): Promise<{
         },
       });
     }
+  }
+
+  //// read providers.json truth with loud fallback evidence
+  const runtimeGlobalPath = getRuntimeGlobalConfigPath();
+  const runtimeGlobalExists = existsSync(runtimeGlobalPath);
+  let runtimeGlobal: UserRuntimeGlobalConfig;
+  let runtimeGlobalSource: SettingsSurfaceSource;
+  try {
+    runtimeGlobal = readRuntimeGlobalConfig();
+    runtimeGlobalSource = runtimeGlobalExists ? "runtime_global.json" : "default";
+  } catch (error) {
+    runtimeGlobal = buildDefaultRuntimeGlobalConfig();
+    runtimeGlobalSource = "fallback";
+    warnings.push({
+      code: "SETTINGS_GLOBAL_RUNTIME_GLOBAL_READ_FAILED",
+      message: "runtime_global.json 读取失败，已回落默认 runtime global",
+      hint: "检查 runtime_global.json 是否是合法 JSON",
+      details: {
+        runtimeGlobalPath,
+        error: error instanceof Error ? error.message : String(error),
+      },
+    });
   }
 
   //// read providers.json truth with loud fallback evidence
@@ -124,11 +155,18 @@ export async function readSettingsGlobalSurface(): Promise<{
   return {
     data: {
       configDir: path.dirname(settingsPath),
+      defaultWorkspaceRoot,
       settings: {
         path: settingsPath,
         exists: settingsExists,
         source: settingsSource,
         data: settings,
+      },
+      runtimeGlobal: {
+        path: runtimeGlobalPath,
+        exists: runtimeGlobalExists,
+        source: runtimeGlobalSource,
+        data: runtimeGlobal,
       },
       providerCatalog: {
         path: providerCatalogPath,

@@ -10,24 +10,24 @@ import {
   writeProvidersConfig,
   writeRuntimeGlobalConfig,
 } from "../src/config/user-config.js";
-import { runPatchWorkspaceCapability } from "../src/electron/main.js";
+import { runPatchThreadRuntime } from "../src/electron/main.js";
+import { readWorkspaceThreadDetailSurface } from "../src/runtime/workspace-thread-surface.js";
 
 describe("tk0458: main composer model switcher replace thread meta", () => {
   it("replaces composer workspace/thread meta with a model switcher entry", async () => {
     const pagePath = path.join(process.cwd(), "src/renderer-v2/src/routes/+page.svelte");
     const source = await fs.readFile(pagePath, "utf8");
 
-    expect(source).toContain("请指定聊天模型");
-    expect(source).toContain("切换模型");
-    expect(source).toContain("搜索模型");
-    expect(source).toContain("providerLabel");
-    expect(source).toContain("patchWorkspaceCapability");
+    expect(source).toContain('t("main.model.select")');
+    expect(source).toContain('t("main.model.switch")');
+    expect(source).toContain('t("main.model.search")');
+    expect(source).toContain("patchThreadRuntime");
     expect(source).not.toContain('{mainWindow.selectedWorkspace || "未选工作区"}');
     expect(source).not.toContain('{mainWindow.selectedThreadId || "未选线程"}');
-    expect(source).not.toContain("当前 provider 还没有可切换模型。");
+    expect(source).not.toContain("只改当前工作区大脑模型。");
   });
 
-  it("exposes the workspace capability patch bridge for main composer model switching", async () => {
+  it("exposes the thread runtime patch bridge for main composer model switching", async () => {
     const bridgePath = path.join(process.cwd(), "src/renderer-v2/src/lib/bridge.ts");
     const preloadPath = path.join(process.cwd(), "src/electron/preload.cts");
     const surfaceBridgePath = path.join(process.cwd(), "src/electron/thread-surface-bridge.ts");
@@ -38,44 +38,66 @@ describe("tk0458: main composer model switcher replace thread meta", () => {
       fs.readFile(surfaceBridgePath, "utf8"),
     ]);
 
-    expect(bridgeSource).toContain("patchWorkspaceCapability");
-    expect(preloadSource).toContain("THREAD_PATCH_WORKSPACE_CAPABILITY_CHANNEL");
-    expect(surfaceBridgeSource).toContain('return "msgcode:thread-patch-workspace-capability"');
+    expect(bridgeSource).toContain("patchThreadRuntime");
+    expect(preloadSource).toContain("THREAD_PATCH_THREAD_RUNTIME_CHANNEL");
+    expect(surfaceBridgeSource).toContain('return "msgcode:thread-patch-runtime"');
   });
 
-  it("reuses the existing workspace capability truth to save the selected brain model", async () => {
+  it("writes the selected model into thread runtime truth instead of workspace capability", async () => {
     const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "msgcode-tk0458-"));
     const configDir = path.join(tempRoot, "config");
     const workspacePath = path.join(tempRoot, "alpha");
     const originalConfigDir = process.env.MSGCODE_CONFIG_DIR;
     process.env.MSGCODE_CONFIG_DIR = configDir;
     try {
-      await fs.mkdir(path.join(workspacePath, ".msgcode"), { recursive: true });
+      await fs.mkdir(path.join(workspacePath, ".msgcode", "threads"), { recursive: true });
       await writeProvidersConfig(buildDefaultProvidersConfig());
       await writeAgentDefaultsConfig(buildDefaultAgentDefaultsConfig());
       await writeRuntimeGlobalConfig(buildDefaultRuntimeGlobalConfig());
       await fs.writeFile(
-        path.join(workspacePath, ".msgcode", "config.json"),
-        JSON.stringify({
-          "runtime.kind": "agent",
-          "runtime.lane": "local",
-          "provider.local": "lmstudio",
-        }, null, 2),
+        path.join(workspacePath, ".msgcode", "threads", "2026-04-03_thread.md"),
+        [
+          "---",
+          "threadId: thread-1",
+          "chatId: web:thread-1",
+          "title: 主窗模型切换",
+          "transport: web",
+          `workspacePath: ${workspacePath}`,
+          "createdAt: 2026-04-03T00:00:00.000Z",
+          "runtimeKind: agent",
+          "agentProvider: openai",
+          "model: ",
+          "desktopWritable: true",
+          "---",
+          "",
+        ].join("\n"),
         "utf8",
       );
 
-      const result = await runPatchWorkspaceCapability({
+      const result = await runPatchThreadRuntime({
         workspacePath,
-        capabilityId: "brain",
-        model: "glm-4.6",
+        threadId: "thread-1",
+        runtime: {
+          kind: "agent",
+          provider: "openai",
+          model: "gpt-4.1",
+        },
       });
 
-      const config = JSON.parse(await fs.readFile(path.join(workspacePath, ".msgcode", "config.json"), "utf8"));
-      expect(config["model.local.text"]).toBe("glm-4.6");
-      expect(result.data.capabilities.find((item) => item.id === "brain")).toMatchObject({
-        configured: true,
-        model: "glm-4.6",
-        source: "local",
+      const threadFile = await fs.readFile(path.join(workspacePath, ".msgcode", "threads", "2026-04-03_thread.md"), "utf8");
+      const detail = await readWorkspaceThreadDetailSurface(workspacePath, "thread-1");
+
+      expect(threadFile).toContain("agentProvider: openai");
+      expect(threadFile).toContain("model: gpt-4.1");
+      expect(result.data.thread?.runtime).toMatchObject({
+        kind: "agent",
+        provider: "openai",
+        model: "gpt-4.1",
+      });
+      expect(detail.data.thread?.runtime).toMatchObject({
+        kind: "agent",
+        provider: "openai",
+        model: "gpt-4.1",
       });
     } finally {
       process.env.MSGCODE_CONFIG_DIR = originalConfigDir;

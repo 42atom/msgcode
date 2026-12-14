@@ -323,15 +323,27 @@ export function resolveElectronTrayIconPath(
   entryModuleUrl = import.meta.url,
   resourcesPath: string | null = typeof process.resourcesPath === "string" ? process.resourcesPath : null,
 ): string | null {
-  const bundledAssetPath = resourcesPath ? path.join(resourcesPath, "topbar-icon.svg") : null;
-  if (bundledAssetPath && existsSync(bundledAssetPath)) {
-    return bundledAssetPath;
+  const bundledAssetPaths = resourcesPath
+    ? [
+      path.join(resourcesPath, "topbar-icon.png"),
+      path.join(resourcesPath, "topbar-icon.svg"),
+    ]
+    : [];
+  for (const bundledAssetPath of bundledAssetPaths) {
+    if (existsSync(bundledAssetPath)) {
+      return bundledAssetPath;
+    }
   }
 
   const runtimeDir = path.dirname(fileURLToPath(entryModuleUrl));
-  const workspaceAssetPath = path.join(runtimeDir, "..", "..", "assets", "desktop", "tray", "topbar-icon.svg");
-  if (existsSync(workspaceAssetPath)) {
-    return workspaceAssetPath;
+  const workspaceAssetPaths = [
+    path.join(runtimeDir, "..", "..", "assets", "desktop", "tray", "topbar-icon.png"),
+    path.join(runtimeDir, "..", "..", "assets", "desktop", "tray", "topbar-icon.svg"),
+  ];
+  for (const workspaceAssetPath of workspaceAssetPaths) {
+    if (existsSync(workspaceAssetPath)) {
+      return workspaceAssetPath;
+    }
   }
 
   return null;
@@ -341,12 +353,30 @@ export function buildElectronDaemonTrayImageDataUrl(
   entryModuleUrl = import.meta.url,
   resourcesPath: string | null = typeof process.resourcesPath === "string" ? process.resourcesPath : null,
 ): string {
-  const trayIconPath = resolveElectronTrayIconPath(entryModuleUrl, resourcesPath);
+  const trayIconPath = (
+    resourcesPath && existsSync(path.join(resourcesPath, "topbar-icon.svg"))
+      ? path.join(resourcesPath, "topbar-icon.svg")
+      : path.join(path.dirname(fileURLToPath(entryModuleUrl)), "..", "..", "assets", "desktop", "tray", "topbar-icon.svg")
+  );
   if (!trayIconPath) {
+    throw new Error("Missing Electron tray icon: Resources/topbar-icon.svg");
+  }
+  if (!existsSync(trayIconPath)) {
     throw new Error("Missing Electron tray icon: Resources/topbar-icon.svg");
   }
   const svg = readFileSync(trayIconPath, "utf8");
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
+
+type ElectronTrayImageLike<T> = {
+  resize(size: { width: number; height: number }): T;
+  setTemplateImage(flag: boolean): void;
+};
+
+export function finalizeElectronTrayImage<T extends ElectronTrayImageLike<T>>(image: T): T {
+  const resizedImage = image.resize({ width: 18, height: 18 });
+  resizedImage.setTemplateImage(true);
+  return resizedImage;
 }
 
 export function normalizeSettingsWindowRoute(
@@ -3301,9 +3331,14 @@ async function syncElectronDaemonTray(
   const { Menu, Tray, nativeImage } = await import("electron");
 
   if (!daemonTray) {
-    const image = nativeImage.createFromDataURL(buildElectronDaemonTrayImageDataUrl());
-    image.setTemplateImage(true);
-    daemonTray = new Tray(image.resize({ width: 18, height: 18 }));
+    const trayIconPath = resolveElectronTrayIconPath();
+    if (!trayIconPath) {
+      throw new Error("Missing Electron tray icon: Resources/topbar-icon.png/svg");
+    }
+    const image = trayIconPath.endsWith(".png")
+      ? nativeImage.createFromPath(trayIconPath)
+      : nativeImage.createFromDataURL(buildElectronDaemonTrayImageDataUrl());
+    daemonTray = new Tray(finalizeElectronTrayImage(image));
     daemonTray.setToolTip("Agata");
   }
 

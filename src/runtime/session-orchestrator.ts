@@ -9,12 +9,13 @@
  */
 
 import type { RunnerType } from "../tmux/session.js";
+import { normalizeRunnerOld } from "../tmux/runner-types.js";
 import { TmuxSession } from "../tmux/session.js";
 import { sendSnapshot, sendEscape, sendClear } from "../tmux/sender.js";
 import { clearSessionArtifacts } from "../session-artifacts.js";
 import { logger } from "../logger/index.js";
 // P5.6.13-R2: 导入线程存储
-import { resetThread } from "./thread-store.js";
+import { resetThread, resolveEffectiveThreadRuntime } from "./thread-store.js";
 
 // ============================================
 // 类型定义
@@ -83,7 +84,7 @@ function normalizeLegacyLocalRunner(
  * @param projectDir 工作区路径
  * @returns Runner 信息（类型、配置、阻塞原因）
  */
-export async function resolveRunner(projectDir?: string): Promise<RunnerInfo> {
+export async function resolveRunner(projectDir?: string, chatId?: string): Promise<RunnerInfo> {
   if (!projectDir) return { runner: "direct" };
 
   const {
@@ -94,13 +95,20 @@ export async function resolveRunner(projectDir?: string): Promise<RunnerInfo> {
   const workspaceConfig = await readWorkspaceConfigStrict(projectDir);
   const mode = workspaceConfig["policy.mode"] ?? DEFAULT_WORKSPACE_CONFIG["policy.mode"];
   const legacyRunner = workspaceConfig["runner.default"];
-  const runtimeKind = workspaceConfig["runtime.kind"]
-    ?? (legacyRunner === "codex" || legacyRunner === "claude-code" ? "tmux" : "agent");
+  const resolvedThreadRuntime = await resolveEffectiveThreadRuntime({
+    workspacePath: projectDir,
+    ...(chatId ? { chatId } : {}),
+  });
+  const runtimeKind = resolvedThreadRuntime.runtime.kind;
 
   //// tmux 执行臂直接走当前 tmux 真相
   if (runtimeKind === "tmux") {
-    const tmuxClient = workspaceConfig["tmux.client"]
-      ?? (legacyRunner === "codex" || legacyRunner === "claude-code" ? legacyRunner : DEFAULT_WORKSPACE_CONFIG["tmux.client"]);
+    const tmuxClient = normalizeRunnerOld(
+      resolvedThreadRuntime.runtime.tmuxClient
+      || resolvedThreadRuntime.runtime.provider
+      || workspaceConfig["tmux.client"]
+      || (legacyRunner === "codex" || legacyRunner === "claude-code" ? legacyRunner : DEFAULT_WORKSPACE_CONFIG["tmux.client"]),
+    ) || "codex";
     const runnerConfig = tmuxClient;
     if (mode === "local-only") {
       return {
@@ -118,6 +126,14 @@ export async function resolveRunner(projectDir?: string): Promise<RunnerInfo> {
   }
 
   //// agent 执行臂优先走当前 lane/provider 真相
+  const providerId = resolvedThreadRuntime.runtime.provider;
+  if (normalizeLegacyApiRunner(providerId)) {
+    return { runner: "direct", runnerConfig: normalizeLegacyApiRunner(providerId) };
+  }
+  if (normalizeLegacyLocalRunner(providerId) === "lmstudio") {
+    return { runner: "direct", runnerConfig: "lmstudio" };
+  }
+
   const lane = workspaceConfig["runtime.lane"] ?? DEFAULT_WORKSPACE_CONFIG["runtime.lane"];
   const legacyAgentProvider = workspaceConfig["agent.provider"];
   if (lane === "api") {
@@ -153,7 +169,7 @@ export async function resolveRunner(projectDir?: string): Promise<RunnerInfo> {
  * @returns 会话操作结果
  */
 export async function startSession(ctx: SessionContext): Promise<SessionResult> {
-  const r = await resolveRunner(ctx.projectDir);
+  const r = await resolveRunner(ctx.projectDir, ctx.chatId);
   if (r.blockedReason) {
     return { success: false, error: r.blockedReason };
   }
@@ -189,7 +205,7 @@ export async function startSession(ctx: SessionContext): Promise<SessionResult> 
  * @returns 会话操作结果
  */
 export async function stopSession(ctx: SessionContext): Promise<SessionResult> {
-  const r = await resolveRunner(ctx.projectDir);
+  const r = await resolveRunner(ctx.projectDir, ctx.chatId);
 
   if (r.runner !== "tmux") {
     return { success: true, response: `当前为 direct 执行臂 (${r.runnerConfig})，无需 /stop。` };
@@ -206,7 +222,7 @@ export async function stopSession(ctx: SessionContext): Promise<SessionResult> {
  * @returns 会话操作结果
  */
 export async function getSessionStatus(ctx: SessionContext): Promise<SessionResult> {
-  const r = await resolveRunner(ctx.projectDir);
+  const r = await resolveRunner(ctx.projectDir, ctx.chatId);
 
   if (r.runner !== "tmux") {
     return { success: true, response: `当前执行臂: ${r.runnerConfig}\n状态: direct（无 tmux 会话）` };
@@ -227,7 +243,7 @@ export async function getSessionStatus(ctx: SessionContext): Promise<SessionResu
  * @returns 会话操作结果
  */
 export async function getSnapshot(ctx: SessionContext): Promise<SessionResult> {
-  const r = await resolveRunner(ctx.projectDir);
+  const r = await resolveRunner(ctx.projectDir, ctx.chatId);
 
   if (r.runner !== "tmux") {
     return { success: false, error: "当前为 direct 执行臂，不支持 /snapshot。" };
@@ -244,7 +260,7 @@ export async function getSnapshot(ctx: SessionContext): Promise<SessionResult> {
  * @returns 会话操作结果
  */
 export async function sendEscapeInterrupt(ctx: SessionContext): Promise<SessionResult> {
-  const r = await resolveRunner(ctx.projectDir);
+  const r = await resolveRunner(ctx.projectDir, ctx.chatId);
 
   if (r.runner !== "tmux") {
     return { success: false, error: "当前为 direct 执行臂，不支持 /esc。" };
@@ -267,7 +283,7 @@ export async function sendEscapeInterrupt(ctx: SessionContext): Promise<SessionR
  * @returns 会话操作结果
  */
 export async function clearSession(ctx: SessionContext): Promise<SessionResult> {
-  const r = await resolveRunner(ctx.projectDir);
+  const r = await resolveRunner(ctx.projectDir, ctx.chatId);
   if (r.blockedReason) {
     return { success: false, error: r.blockedReason };
   }

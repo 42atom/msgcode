@@ -40,8 +40,10 @@ export interface BuildAppBundleResult {
 interface DesktopAssetFiles {
   appIconPath: string | null;
   appIconFileName: string | null;
-  trayIconPath: string | null;
-  trayIconFileName: string | null;
+  trayIconFiles: Array<{
+    sourcePath: string;
+    fileName: string;
+  }>;
 }
 
 function resolveRequiredPath(label: string, targetPath: string): string {
@@ -50,6 +52,47 @@ function resolveRequiredPath(label: string, targetPath: string): string {
     throw new Error(`Missing ${label}: ${resolved}`);
   }
   return resolved;
+}
+
+function resolveTrayIconFiles(trayIconPath?: string): Array<{
+  sourcePath: string;
+  fileName: string;
+}> {
+  if (!trayIconPath) {
+    return [];
+  }
+
+  const resolved = resolveRequiredPath("tray icon", trayIconPath);
+  const dirPath = path.dirname(resolved);
+  const parsed = path.parse(resolved);
+  const baseName = parsed.name.replace(/@(?:2|3)x$/, "");
+  const candidateNames = [
+    `${baseName}.png`,
+    `${baseName}@2x.png`,
+    `${baseName}@3x.png`,
+    `${baseName}.svg`,
+  ];
+
+  const files: Array<{ sourcePath: string; fileName: string }> = [];
+  const seen = new Set<string>();
+
+  for (const fileName of candidateNames) {
+    const sourcePath = path.join(dirPath, fileName);
+    if (!existsSync(sourcePath) || seen.has(fileName)) {
+      continue;
+    }
+    seen.add(fileName);
+    files.push({ sourcePath, fileName });
+  }
+
+  if (!files.some((item) => item.sourcePath === resolved)) {
+    files.unshift({
+      sourcePath: resolved,
+      fileName: path.basename(resolved),
+    });
+  }
+
+  return files;
 }
 
 async function readManifestValue(manifestPath: string, key: string): Promise<string> {
@@ -184,12 +227,11 @@ export async function buildAppBundle(options: BuildAppBundleOptions): Promise<Bu
   const desktopAssets: DesktopAssetFiles = {
     appIconPath: options.iconPath ? resolveRequiredPath("app icon", options.iconPath) : null,
     appIconFileName: options.iconPath ? path.basename(options.iconPath) : null,
-    trayIconPath: options.trayIconPath ? resolveRequiredPath("tray icon", options.trayIconPath) : null,
-    trayIconFileName: options.trayIconPath ? path.basename(options.trayIconPath) : null,
+    trayIconFiles: resolveTrayIconFiles(options.trayIconPath),
   };
 
   const outputPath = path.resolve(options.outputPath);
-  const appName = options.appName?.trim() || "MsgCode";
+  const appName = options.appName?.trim() || "Agata";
   const executableName = options.executableName?.trim() || "Electron";
   const bundleIdentifier = options.bundleIdentifier?.trim() || "ai.msgcode.desktop";
   const appVersion = await readManifestValue(manifestPath, "MSGCODE_APPLIANCE_APP_VERSION");
@@ -218,8 +260,8 @@ export async function buildAppBundle(options: BuildAppBundleOptions): Promise<Bu
   if (desktopAssets.appIconPath && desktopAssets.appIconFileName) {
     await cp(desktopAssets.appIconPath, path.join(resourcesPath, desktopAssets.appIconFileName), { force: true });
   }
-  if (desktopAssets.trayIconPath && desktopAssets.trayIconFileName) {
-    await cp(desktopAssets.trayIconPath, path.join(resourcesPath, desktopAssets.trayIconFileName), { force: true });
+  for (const trayIconFile of desktopAssets.trayIconFiles) {
+    await cp(trayIconFile.sourcePath, path.join(resourcesPath, trayIconFile.fileName), { force: true });
   }
   await writeFile(
     plistPath,

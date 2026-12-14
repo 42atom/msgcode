@@ -11,7 +11,7 @@ import {
   createThread as createStoredThread,
   ensureThread,
   getThreadInfo,
-  type RuntimeMeta,
+  resolveEffectiveThreadRuntime,
 } from "./thread-store.js";
 import {
   readWorkspaceThreadSummaries,
@@ -50,13 +50,6 @@ type ThreadInputDispatcher = (params: {
   workspacePath: string;
   originalMessage: InboundMessage;
 }) => Promise<HandleResult>;
-
-const DEFAULT_RUNTIME_META: RuntimeMeta = {
-  kind: "agent",
-  provider: "agent-backend",
-  tmuxClient: undefined,
-  desktopWritable: true,
-};
 
 function buildDefaultThreadInputDispatcher(): ThreadInputDispatcher {
   return async (params) => {
@@ -148,7 +141,11 @@ async function ensureThreadReady(
   if (getThreadInfo(chatId)) {
     return;
   }
-  await ensureThread(chatId, workspacePath, firstUserText, DEFAULT_RUNTIME_META);
+  const { runtime } = await resolveEffectiveThreadRuntime({ workspacePath, chatId });
+  await ensureThread(chatId, workspacePath, firstUserText, {
+    ...runtime,
+    desktopWritable: true,
+  });
 }
 
 async function appendDesktopUserTurn(params: {

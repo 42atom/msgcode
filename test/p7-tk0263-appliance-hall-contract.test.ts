@@ -4,6 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import {
+  buildDefaultAgentDefaultsConfig,
+  buildDefaultProvidersConfig,
+  buildDefaultRuntimeGlobalConfig,
+  writeAgentDefaultsConfig,
+  writeProvidersConfig,
+  writeRuntimeGlobalConfig,
+} from "../src/config/user-config.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -11,10 +19,26 @@ async function makeTempRoot(): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), "msgcode-appliance-hall-"));
 }
 
+async function bootstrapConfig(homeRoot: string, workspaceRoot: string): Promise<void> {
+  const configDir = path.join(homeRoot, ".config", "msgcode");
+  process.env.MSGCODE_CONFIG_DIR = configDir;
+  await writeProvidersConfig(buildDefaultProvidersConfig(), process.env);
+  await writeAgentDefaultsConfig(buildDefaultAgentDefaultsConfig(), process.env);
+  await writeRuntimeGlobalConfig({
+    ...buildDefaultRuntimeGlobalConfig(),
+    workspace: {
+      root: workspaceRoot,
+      defaultDir: "default",
+    },
+  }, process.env);
+}
+
 describe("appliance hall contract", () => {
   const tempRoots: string[] = [];
+  const originalConfigDir = process.env.MSGCODE_CONFIG_DIR;
 
   afterEach(async () => {
+    process.env.MSGCODE_CONFIG_DIR = originalConfigDir;
     await Promise.all(tempRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
   });
 
@@ -25,6 +49,7 @@ describe("appliance hall contract", () => {
     const workspaceRoot = path.join(root, "workspaces");
     const workspacePath = path.join(workspaceRoot, "acme", "ops");
     await fs.mkdir(path.join(homeRoot, ".config", "msgcode"), { recursive: true });
+    await bootstrapConfig(homeRoot, workspaceRoot);
     await fs.mkdir(path.join(workspacePath, ".msgcode"), { recursive: true });
     await fs.writeFile(
       path.join(workspacePath, ".msgcode", "ORG.md"),
@@ -93,6 +118,7 @@ describe("appliance hall contract", () => {
     const workspaceRoot = path.join(root, "workspaces");
     const workspacePath = path.join(workspaceRoot, "family");
     await fs.mkdir(path.join(homeRoot, ".config", "msgcode"), { recursive: true });
+    await bootstrapConfig(homeRoot, workspaceRoot);
     await fs.mkdir(path.join(workspacePath, ".msgcode"), { recursive: true });
     await fs.writeFile(
       path.join(workspacePath, ".msgcode", "ORG.md"),

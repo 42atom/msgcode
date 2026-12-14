@@ -3,11 +3,18 @@
   import { bridge, type PatchGlobalSettingsRequest } from "$lib/bridge.js";
   import SettingsSelectRow from "$lib/components/settings/settings-select-row.svelte";
   import SettingsSwitchRow from "$lib/components/settings/settings-switch-row.svelte";
+  import {
+    currentRendererLanguage,
+    rendererLocaleTag,
+    syncRendererLanguage,
+    t,
+  } from "$lib/i18n.svelte.js";
   import type {
     RendererSettingsFile,
     SettingsCompletionNotification,
     SettingsDensity,
     SettingsEnvelope,
+    SettingsLanguage,
     SettingsLongTextSendKey,
     SettingsTheme,
   } from "$lib/types.js";
@@ -16,6 +23,7 @@
   type SaveState = "idle" | "saving";
 
   interface GeneralSettingsFormState {
+    language: SettingsLanguage;
     theme: SettingsTheme;
     density: SettingsDensity;
     motionEnabled: boolean;
@@ -26,29 +34,8 @@
     preventSleepWhileRunning: boolean;
   }
 
-  const THEME_OPTIONS = [
-    { value: "system", label: "system" },
-    { value: "light", label: "light" },
-    { value: "dark", label: "dark" },
-  ] as const;
-
-  const DENSITY_OPTIONS = [
-    { value: "standard", label: "standard" },
-    { value: "compact", label: "compact" },
-  ] as const;
-
-  const COMPLETION_POLICY_OPTIONS = [
-    { value: "always", label: "always" },
-    { value: "unfocused-only", label: "unfocused-only" },
-    { value: "off", label: "off" },
-  ] as const;
-
-  const LONG_TEXT_SEND_KEY_OPTIONS = [
-    { value: "cmd-enter", label: "cmd-enter" },
-    { value: "enter", label: "enter" },
-  ] as const;
-
   const DEFAULT_GENERAL_STATE: GeneralSettingsFormState = {
+    language: "en",
     theme: "system",
     density: "standard",
     motionEnabled: true,
@@ -70,7 +57,9 @@
   function applySettingsFile(nextFile?: RendererSettingsFile | null): void {
     settingsFile = nextFile ?? {};
     const data = nextFile?.data;
+    syncRendererLanguage(data?.language);
     general = {
+      language: data?.language ?? currentRendererLanguage(),
       theme: data?.appearance?.theme ?? DEFAULT_GENERAL_STATE.theme,
       density: data?.appearance?.density ?? DEFAULT_GENERAL_STATE.density,
       motionEnabled: data?.appearance?.motionEnabled ?? DEFAULT_GENERAL_STATE.motionEnabled,
@@ -113,6 +102,50 @@
     } finally {
       saveState = "idle";
     }
+  }
+
+  function languageOptions() {
+    return [
+      { value: "zh", label: t("settings.option.language.zh") },
+      { value: "en", label: t("settings.option.language.en") },
+    ] as const;
+  }
+
+  function themeOptions() {
+    return [
+      { value: "system", label: t("settings.option.theme.system") },
+      { value: "light", label: t("settings.option.theme.light") },
+      { value: "dark", label: t("settings.option.theme.dark") },
+    ] as const;
+  }
+
+  function densityOptions() {
+    return [
+      { value: "standard", label: t("settings.option.density.standard") },
+      { value: "compact", label: t("settings.option.density.compact") },
+    ] as const;
+  }
+
+  function completionPolicyOptions() {
+    return [
+      { value: "always", label: t("settings.option.notification.always") },
+      { value: "unfocused-only", label: t("settings.option.notification.unfocused-only") },
+      { value: "off", label: t("settings.option.notification.off") },
+    ] as const;
+  }
+
+  function longTextSendKeyOptions() {
+    return [
+      { value: "cmd-enter", label: t("settings.option.longTextSendKey.cmd-enter") },
+      { value: "enter", label: t("settings.option.longTextSendKey.enter") },
+    ] as const;
+  }
+
+  async function updateLanguage(nextValue: string): Promise<void> {
+    if (nextValue === general.language) return;
+    general.language = nextValue as SettingsLanguage;
+    syncRendererLanguage(general.language);
+    await applyPatch({ language: general.language });
   }
 
   async function updateTheme(nextValue: string): Promise<void> {
@@ -165,10 +198,10 @@
 
   function formatUpdatedAt(updatedAtMs?: number): string {
     if (!updatedAtMs) {
-      return "Not saved yet";
+      return t("settings.file.notSaved");
     }
     try {
-      return new Date(updatedAtMs).toLocaleString("zh-CN", {
+      return new Date(updatedAtMs).toLocaleString(rendererLocaleTag(), {
         month: "short",
         day: "numeric",
         hour: "2-digit",
@@ -180,10 +213,11 @@
   }
 
   function getSwitchStatus(checked: boolean): string {
-    return checked ? "开启" : "关闭";
+    return checked ? t("settings.status.on") : t("settings.status.off");
   }
 
   onMount(() => {
+    syncRendererLanguage();
     void loadSettings();
   });
 </script>
@@ -192,17 +226,17 @@
   <div class="w-[488px] space-y-5">
     {#if pageState === "error"}
       <section class="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-        <p class="text-[13px] font-medium text-red-700">设置页加载失败</p>
+        <p class="text-[13px] font-medium text-red-700">{t("settings.error.load")}</p>
         <p class="mt-2 text-[12px] leading-5 text-red-600">{loadError}</p>
       </section>
     {:else}
       {#if warnings && warnings.length > 0}
         <section class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
-          <p class="text-[13px] font-medium text-amber-800">告警</p>
+          <p class="text-[13px] font-medium text-amber-800">{t("settings.warning.title")}</p>
           <div class="mt-3 space-y-2">
             {#each warnings as warning}
               <div class="rounded-lg border border-amber-200/80 bg-white/80 px-4 py-3">
-                <p class="text-[12px] font-medium text-amber-900">{warning.message ?? warning.code ?? "settings warning"}</p>
+                <p class="text-[12px] font-medium text-amber-900">{warning.message ?? warning.code ?? t("settings.warning.fallback")}</p>
                 {#if warning.hint}
                   <p class="mt-1 text-[12px] leading-5 text-amber-700">{warning.hint}</p>
                 {/if}
@@ -214,105 +248,113 @@
 
       {#if saveError}
         <section class="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
-          <p class="text-[13px] font-medium text-red-700">最新写入失败</p>
+          <p class="text-[13px] font-medium text-red-700">{t("settings.error.save")}</p>
           <p class="mt-2 text-[12px] leading-5 text-red-600">{saveError}</p>
         </section>
       {/if}
 
       <section class="space-y-[26px]">
         <div class="flex items-center justify-between">
-          <p class="text-[13px] leading-5 font-semibold italic text-[#606060]">外观</p>
+          <p class="text-[13px] leading-5 font-semibold italic text-[#606060]">{t("settings.section.appearance")}</p>
           {#if pageState === "loading"}
-            <span class="text-[11px] leading-4 text-black/40">加载中</span>
+            <span class="text-[11px] leading-4 text-black/40">{t("settings.loading")}</span>
           {/if}
         </div>
 
         <div class="space-y-4">
           <SettingsSelectRow
-            label="主题"
-            value={general.theme}
-            options={[...THEME_OPTIONS]}
+            label={t("settings.field.language")}
+            value={general.language}
+            options={[...languageOptions()]}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="主题"
+            ariaLabel={t("settings.field.language")}
+            onValueChange={(value) => void updateLanguage(value)}
+          />
+          <SettingsSelectRow
+            label={t("settings.field.theme")}
+            value={general.theme}
+            options={[...themeOptions()]}
+            disabled={saveState === "saving" || pageState !== "loaded"}
+            ariaLabel={t("settings.field.theme")}
             onValueChange={(value) => void updateTheme(value)}
           />
           <SettingsSelectRow
-            label="密度"
+            label={t("settings.field.density")}
             value={general.density}
-            options={[...DENSITY_OPTIONS]}
+            options={[...densityOptions()]}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="密度"
+            ariaLabel={t("settings.field.density")}
             onValueChange={(value) => void updateDensity(value)}
           />
           <SettingsSwitchRow
-            label="动效"
+            label={t("settings.field.motion")}
             status={getSwitchStatus(general.motionEnabled)}
             checked={general.motionEnabled}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="动效"
+            ariaLabel={t("settings.field.motion")}
             onCheckedChange={(checked) => void updateMotionEnabled(checked)}
           />
         </div>
       </section>
 
       <section class="space-y-[26px]">
-        <p class="text-[13px] leading-5 font-semibold italic text-[#606060]">通知</p>
+        <p class="text-[13px] leading-5 font-semibold italic text-[#606060]">{t("settings.section.notifications")}</p>
 
         <div class="space-y-4">
           <SettingsSelectRow
-            label="完成提醒"
+            label={t("settings.field.completionPolicy")}
             value={general.completionPolicy}
-            options={[...COMPLETION_POLICY_OPTIONS]}
+            options={[...completionPolicyOptions()]}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="完成提醒"
+            ariaLabel={t("settings.field.completionPolicy")}
             onValueChange={(value) => void updateCompletionPolicy(value)}
           />
           <SettingsSwitchRow
-            label="声音提醒"
+            label={t("settings.field.sound")}
             status={getSwitchStatus(general.soundEnabled)}
             checked={general.soundEnabled}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="声音提醒"
+            ariaLabel={t("settings.field.sound")}
             onCheckedChange={(checked) => void updateSoundEnabled(checked)}
           />
         </div>
       </section>
 
       <section class="space-y-[26px]">
-        <p class="text-[13px] leading-5 font-semibold italic text-[#606060]">输入与窗口</p>
+        <p class="text-[13px] leading-5 font-semibold italic text-[#606060]">{t("settings.section.inputWindow")}</p>
 
         <div class="space-y-4">
           <SettingsSwitchRow
-            label="Enter 直接发送"
+            label={t("settings.field.enterToSend")}
             status={getSwitchStatus(general.enterToSend)}
             checked={general.enterToSend}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="Enter 直接发送"
+            ariaLabel={t("settings.field.enterToSend")}
             onCheckedChange={(checked) => void updateEnterToSend(checked)}
           />
           <SettingsSelectRow
-            label="长文本发送方式"
+            label={t("settings.field.longTextSendKey")}
             value={general.longTextSendKey}
-            options={[...LONG_TEXT_SEND_KEY_OPTIONS]}
+            options={[...longTextSendKeyOptions()]}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="长文本发送方式"
+            ariaLabel={t("settings.field.longTextSendKey")}
             onValueChange={(value) => void updateLongTextSendKey(value)}
           />
           <SettingsSwitchRow
-            label="运行时防休眠"
+            label={t("settings.field.preventSleep")}
             status={getSwitchStatus(general.preventSleepWhileRunning)}
             checked={general.preventSleepWhileRunning}
             disabled={saveState === "saving" || pageState !== "loaded"}
-            ariaLabel="运行时防休眠"
+            ariaLabel={t("settings.field.preventSleep")}
             onCheckedChange={(checked) => void updatePreventSleepWhileRunning(checked)}
           />
         </div>
       </section>
 
       <section class="rounded-xl border border-[#e5e5e7] bg-[#fafafa] px-4 py-3">
-        <p class="text-[11px] leading-4 font-medium text-black/40">settings.json</p>
-        <p class="mt-2 text-[12px] leading-5 text-black/70">{settingsFile.path ?? "settings.json path unavailable"}</p>
-        <p class="mt-2 text-[11px] leading-4 text-black/40">更新于 {formatUpdatedAt(settingsFile.data?.updatedAtMs)}</p>
+        <p class="text-[11px] leading-4 font-medium text-black/40">{t("settings.file.label")}</p>
+        <p class="mt-2 text-[12px] leading-5 text-black/70">{settingsFile.path ?? t("settings.file.pathUnavailable")}</p>
+        <p class="mt-2 text-[11px] leading-4 text-black/40">{t("settings.file.updatedAt", { value: formatUpdatedAt(settingsFile.data?.updatedAtMs) })}</p>
       </section>
     {/if}
   </div>

@@ -87,7 +87,7 @@ describe("P5.7-R24: backend lanes 命令协议", () => {
     await handleVisionModelCommand({ chatId: CHAT_ID, args: ["local-vision-model"] });
 
     let config = await loadWorkspaceConfig(workspacePath);
-    expect(config["provider.local"]).toBe("omlx");
+    expect(config["provider.local"]).toBe("lmstudio");
 
     let status = await handleModelCommand({ chatId: CHAT_ID, args: ["status"] });
     expect(status.success).toBe(true);
@@ -126,7 +126,7 @@ describe("P5.7-R24: backend lanes 命令协议", () => {
 
     await handleBackendCommand({ chatId: CHAT_ID, args: ["local"] });
     config = await loadWorkspaceConfig(workspacePath);
-    expect(config["provider.local"]).toBe("omlx");
+    expect(config["provider.local"]).toBe("lmstudio");
     status = await handleModelCommand({ chatId: CHAT_ID, args: ["status"] });
     expect(status.message).toContain("backend: local");
     expect(status.message).toContain("text-model: local-text-model");

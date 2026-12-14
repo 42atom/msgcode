@@ -35,6 +35,7 @@ const THREAD_CREATE_WORKSPACE_CHANNEL = "msgcode:thread-create-workspace" as con
 const THREAD_CREATE_THREAD_CHANNEL = "msgcode:thread-create-thread" as const;
 const THREAD_SET_WORKSPACE_MEMORY_ENABLED_CHANNEL = "msgcode:thread-set-workspace-memory-enabled" as const;
 const THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL = "msgcode:thread-patch-global-settings" as const;
+const THREAD_PATCH_RUNTIME_GLOBAL_WORKSPACE_CHANNEL = "msgcode:thread-patch-runtime-global-workspace" as const;
 const THREAD_PATCH_SETTINGS_PROVIDERS_CHANNEL = "msgcode:thread-patch-settings-providers" as const;
 const THREAD_PROBE_SETTINGS_PROVIDER_CHANNEL = "msgcode:thread-probe-settings-provider" as const;
 const THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_CHANNEL = "msgcode:thread-patch-settings-channels-feishu" as const;
@@ -44,6 +45,7 @@ const THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_BINDING_CHANNEL = "msgcode:thread-pa
 const THREAD_READ_WORKSPACE_SETTINGS_CHANNEL = "msgcode:thread-read-workspace-settings" as const;
 const THREAD_PATCH_WORKSPACE_SETTINGS_CHANNEL = "msgcode:thread-patch-workspace-settings" as const;
 const THREAD_PATCH_WORKSPACE_CAPABILITY_CHANNEL = "msgcode:thread-patch-workspace-capability" as const;
+const THREAD_PATCH_THREAD_RUNTIME_CHANNEL = "msgcode:thread-patch-runtime" as const;
 const THREAD_UPDATED_CHANNEL = "msgcode:thread-updated" as const;
 
 type ThreadSurfaceRunCommandRequest =
@@ -87,6 +89,9 @@ type SetWorkspaceMemoryEnabledRequest = {
 };
 
 type PatchGlobalSettingsRequest = Record<string, unknown>;
+type PatchRuntimeGlobalWorkspaceRequest = {
+  workspaceRoot: string;
+};
 type PatchSettingsProvidersRequest = Record<string, unknown>;
 type ProbeSettingsProviderRequest = Record<string, unknown>;
 type PatchSettingsChannelsFeishuRequest = Record<string, unknown>;
@@ -98,6 +103,7 @@ type ReadWorkspaceSettingsRequest = {
 };
 type PatchWorkspaceSettingsRequest = Record<string, unknown>;
 type PatchWorkspaceCapabilityRequest = Record<string, unknown>;
+type PatchThreadRuntimeRequest = Record<string, unknown>;
 type ThreadUpdateEvent = {
   workspacePath: string;
   threadId: string;
@@ -113,6 +119,7 @@ export interface ThreadSurfaceBridge {
   createThread(request: CreateThreadRequest): Promise<unknown>;
   setWorkspaceMemoryEnabled(request: SetWorkspaceMemoryEnabledRequest): Promise<void>;
   patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown>;
+  patchRuntimeGlobalWorkspace(request: PatchRuntimeGlobalWorkspaceRequest): Promise<unknown>;
   patchSettingsProviders(request: PatchSettingsProvidersRequest): Promise<unknown>;
   probeSettingsProvider(request: ProbeSettingsProviderRequest): Promise<unknown>;
   patchSettingsChannelsFeishu(request: PatchSettingsChannelsFeishuRequest): Promise<unknown>;
@@ -122,6 +129,7 @@ export interface ThreadSurfaceBridge {
   readWorkspaceSettings(request?: ReadWorkspaceSettingsRequest): Promise<unknown>;
   patchWorkspaceSettings(request: PatchWorkspaceSettingsRequest): Promise<unknown>;
   patchWorkspaceCapability(request: PatchWorkspaceCapabilityRequest): Promise<unknown>;
+  patchThreadRuntime(request: PatchThreadRuntimeRequest): Promise<unknown>;
   onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void;
 }
 
@@ -145,6 +153,7 @@ export function createThreadSurfaceIpcWhitelist(
     THREAD_CREATE_THREAD_CHANNEL,
     THREAD_SET_WORKSPACE_MEMORY_ENABLED_CHANNEL,
     THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL,
+    THREAD_PATCH_RUNTIME_GLOBAL_WORKSPACE_CHANNEL,
     THREAD_PATCH_SETTINGS_PROVIDERS_CHANNEL,
     THREAD_PROBE_SETTINGS_PROVIDER_CHANNEL,
     THREAD_PATCH_SETTINGS_CHANNELS_FEISHU_CHANNEL,
@@ -154,6 +163,7 @@ export function createThreadSurfaceIpcWhitelist(
     THREAD_READ_WORKSPACE_SETTINGS_CHANNEL,
     THREAD_PATCH_WORKSPACE_SETTINGS_CHANNEL,
     THREAD_PATCH_WORKSPACE_CAPABILITY_CHANNEL,
+    THREAD_PATCH_THREAD_RUNTIME_CHANNEL,
   ]);
   const allowedSubscribe = new Set<string>([
     THREAD_UPDATED_CHANNEL,
@@ -210,6 +220,9 @@ function createThreadSurfaceBridge(
     async patchGlobalSettings(request: PatchGlobalSettingsRequest): Promise<unknown> {
       return await ipcInvoker.invoke(THREAD_PATCH_GLOBAL_SETTINGS_CHANNEL, request);
     },
+    async patchRuntimeGlobalWorkspace(request: PatchRuntimeGlobalWorkspaceRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_RUNTIME_GLOBAL_WORKSPACE_CHANNEL, request);
+    },
     async patchSettingsProviders(request: PatchSettingsProvidersRequest): Promise<unknown> {
       return await ipcInvoker.invoke(THREAD_PATCH_SETTINGS_PROVIDERS_CHANNEL, request);
     },
@@ -236,6 +249,9 @@ function createThreadSurfaceBridge(
     },
     async patchWorkspaceCapability(request: PatchWorkspaceCapabilityRequest): Promise<unknown> {
       return await ipcInvoker.invoke(THREAD_PATCH_WORKSPACE_CAPABILITY_CHANNEL, request);
+    },
+    async patchThreadRuntime(request: PatchThreadRuntimeRequest): Promise<unknown> {
+      return await ipcInvoker.invoke(THREAD_PATCH_THREAD_RUNTIME_CHANNEL, request);
     },
     onThreadUpdate(listener: (event: ThreadUpdateEvent) => void): () => void {
       if (!ipcInvoker.on || !ipcInvoker.off) {

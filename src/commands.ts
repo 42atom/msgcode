@@ -7,7 +7,7 @@
  * - start/stop 只解决真实问题，避免过度防御
  */
 
-import { exec } from "node:child_process";
+import { exec, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { logger } from "./logger/index.js";
 import { config } from "./config.js";
@@ -15,8 +15,10 @@ import type { ChannelSendClient, InboundMessage } from "./channels/types.js";
 import crypto from "node:crypto";
 import { getVersion } from "./version.js";
 import { clearDaemonReadyState, writeDaemonReadyState } from "./runtime/singleton.js";
+import { resolveTmuxBinaryPath } from "./tmux/binary.js";
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 let sendClient: ChannelSendClient | null = null;
 let feishuTransport: import("./feishu/transport.js").FeishuTransport | null = null;
@@ -326,8 +328,9 @@ async function killMsgcodeProcesses(): Promise<void> {
 
 export async function killMsgcodeTmuxSessions(): Promise<string[]> {
   try {
-    const { stdout } = await execAsync(`tmux list-sessions -F "#{session_name}" || true`);
-    const sessions = stdout
+    const tmuxBin = await resolveTmuxBinaryPath();
+    const { stdout } = await execFileAsync(tmuxBin, ["list-sessions", "-F", "#{session_name}"], { encoding: "utf8" });
+    const sessions = String(stdout)
       .split("\n")
       .map((s) => s.trim())
       .filter(Boolean)
@@ -335,7 +338,7 @@ export async function killMsgcodeTmuxSessions(): Promise<string[]> {
 
     for (const s of sessions) {
       try {
-        await execAsync(`tmux kill-session -t ${s}`);
+        await execFileAsync(tmuxBin, ["kill-session", "-t", s], { encoding: "utf8" });
       } catch {
         // ignore
       }
@@ -460,7 +463,12 @@ async function initTaskRuntime(): Promise<void> {
       await sendClient.send({ chatId: task.chatId, text: replyText });
 
       const { appendWindow } = await import("./session-window.js");
-      const { appendAssistantTurn, ensureThread, getThreadInfo } = await import("./runtime/thread-store.js");
+      const {
+        appendAssistantTurn,
+        ensureThread,
+        getThreadInfo,
+        resolveEffectiveThreadRuntime,
+      } = await import("./runtime/thread-store.js");
 
       try {
         await appendWindow(task.workspacePath, task.chatId, {
@@ -474,11 +482,11 @@ async function initTaskRuntime(): Promise<void> {
       try {
         let threadInfo = getThreadInfo(task.chatId);
         if (!threadInfo) {
-          await ensureThread(task.chatId, task.workspacePath, task.goal, {
-            kind: "agent",
-            provider: "agent-backend",
-            tmuxClient: undefined,
+          const { runtime } = await resolveEffectiveThreadRuntime({
+            workspacePath: task.workspacePath,
+            chatId: task.chatId,
           });
+          await ensureThread(task.chatId, task.workspacePath, task.goal, runtime);
         }
         await appendAssistantTurn(task.chatId, replyText);
       } catch {
@@ -678,9 +686,17 @@ async function createInboundDispatcher(
     perChatQueue.set(chatKey, next);
   };
 
+  if (!config.transports.includes("feishu")) {
+    logger.info("Feishu channel 未启用，daemon 继续以 desktop-ready 模式运行", {
+      module: "commands",
+    });
+    feishuTransport = null;
+    return handleInbound;
+  }
+
   try {
     if (!config.feishu) {
-      throw new Error("Feishu-only 主链未配置 FEISHU_APP_ID / FEISHU_APP_SECRET");
+      throw new Error("runtime_global.json.transports.feishu 缺少 appId/appSecret");
     }
     const { createFeishuTransport } = await import("./feishu/transport.js");
     feishuTransport = createFeishuTransport({
@@ -693,7 +709,11 @@ async function createInboundDispatcher(
     logger.info("Feishu transport 已启用", { module: "commands" });
   } catch (error) {
     feishuTransport = null;
-    throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    logger.warn("Feishu channel unavailable，daemon 继续运行", {
+      module: "commands",
+      error: message,
+    });
   }
 
   return handleInbound;
@@ -798,7 +818,7 @@ export async function startBot(): Promise<void> {
       const file = params.file ? String(params.file) : undefined;
 
       if (!feishuTransport) {
-        throw new Error("feishu transport 未初始化");
+        throw new Error("feishu channel unavailable");
       }
       return await feishuTransport.send({ chatId, text, file });
     },
@@ -811,9 +831,12 @@ export async function startBot(): Promise<void> {
   // Batch 4: Inbound Dispatcher
   await createInboundDispatcher(sendClient);
 
-  const activeTransports: RuntimeTransport[] = ["feishu"];
+  const activeTransports: RuntimeTransport[] = feishuTransport ? ["feishu"] : [];
+  const activeTransportLabel = activeTransports.length > 0
+    ? activeTransports.join(",")
+    : "none";
 
-  console.log(`msgcode 已启动（transports: ${activeTransports.join(",")}）`);
+  console.log(`msgcode 已启动（transports: ${activeTransportLabel}）`);
   logger.info("msgcode 已启动", {
     module: "commands",
     requestedTransports: transports,

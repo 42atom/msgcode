@@ -4,12 +4,13 @@
  * 检查 tmux 与 Claude CLI 连接状态
  */
 
-import { exec } from "node:child_process";
+import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { resolveTmuxBinaryPath, TMUX_INSTALL_HINT } from "../../tmux/binary.js";
 import { withTimeout } from "../types.js";
 import type { ProbeResult, ProbeOptions } from "../types.js";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * 连接探针
@@ -22,16 +23,19 @@ export async function probeConnections(options?: ProbeOptions): Promise<ProbeRes
 
     // 1. tmux 连接（先检查二进制，再检查 server）
     let tmuxInstalled = false;
+    let tmuxBin = "";
 
     // 1.1 检查 tmux 是否安装
     try {
+        tmuxBin = await resolveTmuxBinaryPath();
         await withTimeout(
-            execAsync("tmux -V"),
+            execFileAsync(tmuxBin, ["-V"], { encoding: "utf8" }),
             timeout,
             "tmux -V"
         );
         tmuxInstalled = true;
         details.tmux_installed = true;
+        details.tmux_bin = tmuxBin;
     } catch {
         details.tmux_installed = false;
         details.tmux_server_running = false;
@@ -42,15 +46,15 @@ export async function probeConnections(options?: ProbeOptions): Promise<ProbeRes
     if (tmuxInstalled) {
         try {
             await withTimeout(
-                execAsync("tmux list-sessions"),
+                execFileAsync(tmuxBin, ["list-sessions"], { encoding: "utf8" }),
                 timeout,
                 "tmux list-sessions"
             );
             details.tmux_server_running = true;
 
             // 列出 msgcode 会话
-            const { stdout } = await execAsync("tmux list-sessions -F '#{session_name}'");
-            const sessions = stdout.trim().split("\n").filter(s => s.startsWith("msgcode-"));
+            const { stdout } = await execFileAsync(tmuxBin, ["list-sessions", "-F", "#{session_name}"], { encoding: "utf8" });
+            const sessions = String(stdout).trim().split("\n").filter(s => s.startsWith("msgcode-"));
             details.tmux_msgcode_sessions = sessions.length;
         } catch {
             details.tmux_server_running = false;
@@ -65,7 +69,7 @@ export async function probeConnections(options?: ProbeOptions): Promise<ProbeRes
     // 2. Claude CLI
     try {
         await withTimeout(
-            execAsync("claude --version"),
+            execFileAsync("claude", ["--version"], { encoding: "utf8" }),
             timeout,
             "claude --version"
         );
@@ -88,5 +92,6 @@ export async function probeConnections(options?: ProbeOptions): Promise<ProbeRes
         status,
         message: issues.length > 0 ? issues.join("; ") : "连接检查通过",
         details,
+        fixHint: !tmuxInstalled ? TMUX_INSTALL_HINT : undefined,
     };
 }

@@ -3,6 +3,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  buildDefaultAgentDefaultsConfig,
+  buildDefaultProvidersConfig,
+  buildDefaultRuntimeGlobalConfig,
+} from "../src/config/user-config.js";
 
 describe("P5.7-R35: public scripts should hit feishu mainline", () => {
   for (const scriptName of ["dev", "start"] as const) {
@@ -10,11 +15,33 @@ describe("P5.7-R35: public scripts should hit feishu mainline", () => {
       const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), `msgcode-${scriptName}-home-`));
 
       try {
+        const configDir = path.join(tempHome, ".config", "msgcode");
+        const workspaceRoot = path.join(tempHome, "workspaces");
+        fs.mkdirSync(configDir, { recursive: true });
+        fs.mkdirSync(workspaceRoot, { recursive: true });
+        fs.writeFileSync(
+          path.join(configDir, "providers.json"),
+          `${JSON.stringify(buildDefaultProvidersConfig(), null, 2)}\n`,
+          "utf-8",
+        );
+        fs.writeFileSync(
+          path.join(configDir, "agent_defaults.json"),
+          `${JSON.stringify(buildDefaultAgentDefaultsConfig(), null, 2)}\n`,
+          "utf-8",
+        );
+        const runtimeGlobal = buildDefaultRuntimeGlobalConfig();
+        runtimeGlobal.workspace.root = workspaceRoot;
+        fs.writeFileSync(
+          path.join(configDir, "runtime_global.json"),
+          `${JSON.stringify(runtimeGlobal, null, 2)}\n`,
+          "utf-8",
+        );
+
         const env = {
           ...process.env,
           HOME: tempHome,
           MY_EMAIL: "user@example.com",
-          WORKSPACE_ROOT: path.join(tempHome, "workspaces"),
+          WORKSPACE_ROOT: workspaceRoot,
           LOG_FILE: "false",
           MSGCODE_ENV_BOOTSTRAPPED: "1",
         };
@@ -37,7 +64,7 @@ describe("P5.7-R35: public scripts should hit feishu mainline", () => {
         expect(output).not.toContain("index.ts 入口仅支持 imsg");
         expect(output).not.toContain("tsx src/index.ts");
         expect(output).toContain("tsx src/cli.ts start debug");
-        expect(output).toMatch(/Feishu transport 已启用|msgcode 已启动（transports: feishu）|FEISHU_APP_ID \/ FEISHU_APP_SECRET/);
+        expect(output).toMatch(/Feishu transport 已启用|Feishu channel unavailable|msgcode 已启动（transports: (feishu|none)）/);
       } finally {
         fs.rmSync(tempHome, { recursive: true, force: true });
       }

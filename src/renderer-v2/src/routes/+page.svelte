@@ -15,6 +15,12 @@
   import settingsLineIcon from "$lib/assets/icons/settings-line.svg";
   import workspaceLineIcon from "$lib/assets/icons/workspace-line.svg";
   import WorkspaceContactsPanel from "$lib/components/main/workspace-contacts-panel.svelte";
+  import {
+    rendererLocaleTag,
+    syncRendererLanguage,
+    t,
+    type TranslationKey,
+  } from "$lib/i18n.svelte.js";
   import type {
     SettingsEnvelope,
     ThreadSurfaceSection,
@@ -33,7 +39,7 @@
 
   interface SectionItem {
     section: ThreadSurfaceSection;
-    label: string;
+    labelKey: TranslationKey;
     icon: string;
   }
 
@@ -47,25 +53,56 @@
     workspacePath: string;
   }
 
+  interface BaseCapabilityCard {
+    id: string;
+    title: string;
+    statusLabel: string;
+    actionLabel: string;
+    sourceLabel: string;
+    engineLabel: string;
+    missingLabel: string;
+    tone: "pass" | "warning" | "error" | "muted";
+  }
+
+  interface BaseAssetCard {
+    id: string;
+    title: string;
+    sourceLabel: string;
+    statusLabel: string;
+    actionLabel: string;
+    summary: string;
+    hint: string;
+    tone: "pass" | "warning" | "error";
+  }
+
   ////// shell
   const SECTION_ITEMS: SectionItem[] = [
-    { section: "neighbor", label: "邻居", icon: neighborLineIcon },
-    { section: "base", label: "基座", icon: baseLineIcon },
-    { section: "workspace", label: "工作区", icon: workspaceLineIcon },
+    { section: "neighbor", labelKey: "main.section.neighbor", icon: neighborLineIcon },
+    { section: "base", labelKey: "main.section.base", icon: baseLineIcon },
+    { section: "workspace", labelKey: "main.section.workspace", icon: workspaceLineIcon },
   ];
 
   let composerInput = $state("");
   let isSubmitting = $state(false);
   let isLeftPanelCollapsed = $state(false);
   let isRightPanelCollapsed = $state(false);
+  let composerArmOpen = $state(false);
+  let composerArmItems = $state<Array<{
+    key: string;
+    kind: "agent" | "tmux";
+    provider: string;
+    label: string;
+    note?: string;
+  }>>([]);
+  let composerArmState = $state<"idle" | "loading" | "loaded" | "error">("idle");
+  let composerArmError = $state("");
+  let isSavingComposerArm = $state(false);
   let composerModelOpen = $state(false);
   let composerModelItems = $state<Array<{
     key: string;
     value: string;
     label: string;
     note?: string;
-    providerId: string;
-    providerLabel: string;
   }>>([]);
   let composerModelState = $state<"idle" | "loading" | "loaded" | "error">("idle");
   let composerModelError = $state("");
@@ -73,11 +110,17 @@
   let isSavingComposerModel = $state(false);
 
   const CLEAR_COMPOSER_MODEL_VALUE = "__clear__";
-  const CLEAR_COMPOSER_MODEL_LABEL = "清除指定模型";
-  const CLEAR_COMPOSER_MODEL_NOTE = "回到未指定状态";
+  function composerModelClearLabel(): string {
+    return t("main.model.clear");
+  }
+
+  function composerModelClearNote(): string {
+    return t("main.model.clearHint");
+  }
 
   ////// lifecycle
   onMount(async () => {
+    syncRendererLanguage();
     await loadInitialState();
   });
 
@@ -137,7 +180,11 @@
     mainWindow.loadingError = null;
 
     try {
-      const workspaces = await readWorkspaceTree();
+      const [workspaces, settingsEnvelope] = await Promise.all([
+        readWorkspaceTree(),
+        bridge.runCommand<SettingsEnvelope>({ command: "settings" }),
+      ]);
+      syncRendererLanguage(settingsEnvelope?.data?.settings?.data?.language);
       const firstWithThreads = workspaces.find((workspace) => workspace.threads.length > 0);
       const fallbackWorkspace = workspaces[0] ?? null;
       const targetWorkspace = firstWithThreads ?? fallbackWorkspace;
@@ -328,106 +375,139 @@
     return workspaceItems().find((workspace) => workspace.name === mainWindow.selectedWorkspace) ?? null;
   }
 
+  function currentThreadRuntime(): {
+    kind: "agent" | "tmux";
+    provider: string;
+    model: string;
+  } {
+    return {
+      kind: mainWindow.thread?.data?.thread?.runtime?.kind === "tmux" ? "tmux" : "agent",
+      provider: mainWindow.thread?.data?.thread?.runtime?.provider?.trim() || "",
+      model: mainWindow.thread?.data?.thread?.runtime?.model?.trim() || "",
+    };
+  }
+
   function currentBrainModel(): string {
-    const model = mainWindow.shared?.data?.capabilities?.capabilities
-      ?.find((entry) => entry.id === "brain")
-      ?.model
-      ?.trim();
-    return model && model !== "auto" ? model : "";
+    return currentThreadRuntime().model;
+  }
+
+  function composerArmButtonLabel(): string {
+    const runtime = currentThreadRuntime();
+    if (!runtime.provider) {
+      return t("main.arm.select");
+    }
+    return runtime.kind === "tmux" ? `tmux · ${runtime.provider}` : runtime.provider;
   }
 
   function composerModelButtonLabel(): string {
-    return currentBrainModel() || "请指定聊天模型";
+    return currentBrainModel() || t("main.model.select");
   }
 
   function normalizeComposerModelQuery(value: string): string {
     return value.trim().toLowerCase();
   }
 
-  function resolveProviderModelItems(settingsEnvelope: SettingsEnvelope): Array<{
+  function resolveComposerArmItems(settingsEnvelope: SettingsEnvelope): Array<{
+    key: string;
+    kind: "agent" | "tmux";
+    provider: string;
+    label: string;
+    note?: string;
+  }> {
+    const providerItems = Object.values(settingsEnvelope.data?.providers?.data?.providers ?? {})
+      .filter((provider) => provider.enabled !== false && Boolean(provider.id?.trim()))
+      .map((provider) => ({
+        key: `agent:${provider.id}`,
+        kind: "agent" as const,
+        provider: provider.id?.trim() ?? "",
+        label: provider.name?.trim() || provider.id?.trim() || "",
+        note: provider.kind === "local" ? t("main.arm.local") : t("main.arm.api"),
+      }))
+      .filter((entry) => entry.provider)
+      .sort((left, right) => left.label.localeCompare(right.label, rendererLocaleTag()));
+
+    return [
+      ...providerItems,
+      { key: "tmux:codex", kind: "tmux", provider: "codex", label: "Codex", note: t("main.arm.tmux") },
+      { key: "tmux:claude-code", kind: "tmux", provider: "claude-code", label: "Claude Code", note: t("main.arm.tmux") },
+    ];
+  }
+
+  function resolveComposerModelItems(
+    settingsEnvelope: SettingsEnvelope,
+    runtime = currentThreadRuntime(),
+  ): Array<{
     key: string;
     value: string;
     label: string;
     note?: string;
-    providerId: string;
-    providerLabel: string;
   }> {
-    const currentModel = currentBrainModel();
-    const providerModels = Object.values(settingsEnvelope.data?.providers?.data?.providers ?? {})
-      .filter((provider) => provider.enabled !== false && Boolean(provider.id?.trim()))
-      .flatMap((provider) =>
-        Object.values(provider.models ?? {})
-          .filter((entry) => Boolean(entry?.id?.trim()) && entry.enabled !== false)
-          .map((entry) => ({
-            key: `${provider.id}:${entry.id}`,
-            value: entry.id?.trim() ?? "",
-            label: entry.name?.trim() || entry.id?.trim() || "",
-            note: entry.name?.trim() && entry.name?.trim() !== entry.id?.trim()
-              ? entry.id?.trim() ?? ""
-              : provider.kind === "local"
-                ? "本地提供商"
-                : "API 提供商",
-            providerId: provider.id?.trim() ?? "",
-            providerLabel: provider.name?.trim() || provider.id?.trim() || "",
-          })),
-      )
-      .filter((entry) => entry.value && entry.providerId && entry.providerLabel)
-      .sort((left, right) =>
-        left.providerLabel.localeCompare(right.providerLabel, "zh-CN")
-        || left.label.localeCompare(right.label, "zh-CN"),
-      );
+    if (!runtime.provider || runtime.kind === "tmux") {
+      return [];
+    }
 
-    if (currentModel && !providerModels.some((entry) => entry.value === currentModel)) {
-      providerModels.unshift({
-        key: `current:${currentModel}`,
-        value: currentModel,
-        label: currentModel,
-        note: "当前模型",
-        providerId: "__current__",
-        providerLabel: "当前选择",
+    const provider = Object.values(settingsEnvelope.data?.providers?.data?.providers ?? {})
+      .find((entry) => entry.id?.trim() === runtime.provider);
+    if (!provider) {
+      return runtime.model
+        ? [{ key: `current:${runtime.model}`, value: runtime.model, label: runtime.model, note: t("main.model.current") }]
+        : [];
+    }
+
+    const items = Object.values(provider.models ?? {})
+      .filter((entry) => Boolean(entry?.id?.trim()) && entry.enabled !== false)
+      .map((entry) => ({
+        key: `${provider.id}:${entry.id}`,
+        value: entry.id?.trim() ?? "",
+        label: entry.name?.trim() || entry.id?.trim() || "",
+        note: entry.name?.trim() && entry.name?.trim() !== entry.id?.trim()
+          ? entry.id?.trim() ?? ""
+          : undefined,
+      }))
+      .filter((entry) => entry.value)
+      .sort((left, right) => left.label.localeCompare(right.label, rendererLocaleTag()));
+
+    if (runtime.model && !items.some((entry) => entry.value === runtime.model)) {
+      items.unshift({
+        key: `current:${runtime.model}`,
+        value: runtime.model,
+        label: runtime.model,
+        note: t("main.model.current"),
       });
     }
 
-    return providerModels;
+    return items;
   }
 
-  const filteredComposerModelGroups = $derived.by(() => {
-    const query = normalizeComposerModelQuery(composerModelQuery);
-    const grouped = new Map<string, {
-      id: string;
-      label: string;
-      items: typeof composerModelItems;
-    }>();
-
-    for (const item of composerModelItems) {
-      if (
-        query
-        && ![
-          item.label,
-          item.value,
-          item.note,
-          item.providerLabel,
-          item.providerId,
-        ]
-          .filter(Boolean)
-          .some((candidate) => candidate.toLowerCase().includes(query))
-      ) {
-        continue;
-      }
-
-      const existing = grouped.get(item.providerId);
-      if (existing) {
-        existing.items.push(item);
-        continue;
-      }
-      grouped.set(item.providerId, {
-        id: item.providerId,
-        label: item.providerLabel,
-        items: [item],
-      });
+  function shouldClearComposerModelAfterArmChange(
+    settingsEnvelope: SettingsEnvelope,
+    runtime: { kind: "agent" | "tmux"; provider: string; model: string },
+  ): boolean {
+    if (!runtime.model) {
+      return false;
     }
+    const items = resolveComposerModelItems(settingsEnvelope, runtime);
+    return !items.some((item) => item.value === runtime.model);
+  }
 
-    return Array.from(grouped.values());
+  const filteredComposerArmItems = $derived.by(() => {
+    const query = normalizeComposerModelQuery(composerModelQuery);
+    return composerArmItems.filter((item) =>
+      !query
+      || [item.label, item.provider, item.note]
+        .filter(Boolean)
+        .some((candidate) => candidate.toLowerCase().includes(query)),
+    );
+  });
+
+  const filteredComposerModelItems = $derived.by(() => {
+    const query = normalizeComposerModelQuery(composerModelQuery);
+    return composerModelItems.filter((item) =>
+      !query
+      || [item.label, item.value, item.note]
+        .filter(Boolean)
+        .some((candidate) => candidate.toLowerCase().includes(query)),
+    );
   });
 
   const composerModelClearVisible = $derived.by(() => {
@@ -439,16 +519,54 @@
     if (!query) {
       return true;
     }
-    return [CLEAR_COMPOSER_MODEL_LABEL, CLEAR_COMPOSER_MODEL_NOTE, currentModel]
+    return [composerModelClearLabel(), composerModelClearNote(), currentModel]
       .some((candidate) => candidate.toLowerCase().includes(query));
   });
 
   const hasComposerModelMatch = $derived(
-    composerModelClearVisible || filteredComposerModelGroups.length > 0,
+    composerModelClearVisible || filteredComposerModelItems.length > 0,
   );
 
   function hasAnyComposerModelCandidate(): boolean {
-    return composerModelItems.length > 0 || Boolean(currentBrainModel());
+    return composerModelItems.length > 0;
+  }
+
+  function canOpenComposerModelSwitcher(): boolean {
+    const runtime = currentThreadRuntime();
+    return runtime.kind === "agent" && Boolean(runtime.provider.trim());
+  }
+
+  async function reloadCurrentThread(): Promise<void> {
+    if (!mainWindow.selectedWorkspace || !mainWindow.selectedThreadId) {
+      return;
+    }
+    mainWindow.thread = await bridge.runCommand<typeof mainWindow.thread>({
+      command: "thread",
+      workspace: mainWindow.selectedWorkspace,
+      threadId: mainWindow.selectedThreadId,
+    }) ?? null;
+  }
+
+  async function loadComposerArmItems(): Promise<void> {
+    const workspacePath = mainWindow.selectedWorkspacePath.trim();
+    if (!workspacePath) {
+      composerArmItems = [];
+      composerArmState = "error";
+      composerArmError = t("main.workspace.unselected");
+      return;
+    }
+
+    composerArmState = "loading";
+    composerArmError = "";
+    try {
+      const settingsEnvelope = await bridge.runCommand<SettingsEnvelope>({ command: "settings" });
+      composerArmItems = resolveComposerArmItems(settingsEnvelope);
+      composerArmState = "loaded";
+    } catch (error) {
+      composerArmItems = [];
+      composerArmState = "error";
+      composerArmError = error instanceof Error ? error.message : String(error);
+    }
   }
 
   async function loadComposerModelItems(): Promise<void> {
@@ -456,7 +574,7 @@
     if (!workspacePath) {
       composerModelItems = [];
       composerModelState = "error";
-      composerModelError = "当前未选择工作区";
+      composerModelError = t("main.workspace.unselected");
       return;
     }
 
@@ -464,7 +582,7 @@
     composerModelError = "";
     try {
       const settingsEnvelope = await bridge.runCommand<SettingsEnvelope>({ command: "settings" });
-      composerModelItems = resolveProviderModelItems(settingsEnvelope);
+      composerModelItems = resolveComposerModelItems(settingsEnvelope);
       composerModelState = "loaded";
     } catch (error) {
       composerModelItems = [];
@@ -481,9 +599,59 @@
     }
   }
 
+  async function handleComposerArmOpenChange(nextOpen: boolean): Promise<void> {
+    composerArmOpen = nextOpen;
+    composerModelQuery = "";
+    if (nextOpen) {
+      await loadComposerArmItems();
+    }
+  }
+
+  async function applyComposerArmSelection(kind: "agent" | "tmux", provider: string): Promise<void> {
+    const workspacePath = mainWindow.selectedWorkspacePath.trim();
+    const threadId = mainWindow.selectedThreadId.trim();
+    if (!workspacePath || !threadId || isSavingComposerArm) {
+      return;
+    }
+
+    const currentRuntime = currentThreadRuntime();
+    if (currentRuntime.kind === kind && currentRuntime.provider === provider) {
+      composerArmOpen = false;
+      return;
+    }
+
+    isSavingComposerArm = true;
+    composerArmError = "";
+    try {
+      const settingsEnvelope = await bridge.runCommand<SettingsEnvelope>({ command: "settings" });
+      const shouldClearModel = shouldClearComposerModelAfterArmChange(settingsEnvelope, {
+        kind,
+        provider,
+        model: currentRuntime.model,
+      });
+      await bridge.patchThreadRuntime({
+        workspacePath,
+        threadId,
+        ...(shouldClearModel ? { clearModel: true } : {}),
+        runtime: {
+          kind,
+          provider,
+        },
+      });
+      await reloadCurrentThread();
+      composerArmOpen = false;
+      composerModelOpen = false;
+    } catch (error) {
+      composerArmError = error instanceof Error ? error.message : String(error);
+    } finally {
+      isSavingComposerArm = false;
+    }
+  }
+
   async function applyComposerModelSelection(value: string): Promise<void> {
     const workspacePath = mainWindow.selectedWorkspacePath.trim();
-    if (!workspacePath || isSavingComposerModel) {
+    const threadId = mainWindow.selectedThreadId.trim();
+    if (!workspacePath || !threadId || isSavingComposerModel) {
       return;
     }
 
@@ -497,15 +665,12 @@
     isSavingComposerModel = true;
     composerModelError = "";
     try {
-      await bridge.patchWorkspaceCapability({
+      await bridge.patchThreadRuntime({
         workspacePath,
-        capabilityId: "brain",
-        ...(nextModel ? { model: nextModel } : { clear: true }),
+        threadId,
+        ...(nextModel ? { runtime: { model: nextModel } } : { clearModel: true }),
       });
-      mainWindow.shared = await bridge.runCommand<typeof mainWindow.shared>({
-        command: "shared",
-        workspace: workspacePath,
-      }) ?? null;
+      await reloadCurrentThread();
       composerModelOpen = false;
     } catch (error) {
       composerModelError = error instanceof Error ? error.message : String(error);
@@ -515,15 +680,19 @@
   }
 
   function currentThreadTitle(): string {
-    return mainWindow.thread?.data?.thread?.title ?? mainWindow.selectedThreadId ?? "当前线程";
+    return mainWindow.thread?.data?.thread?.title ?? mainWindow.selectedThreadId ?? t("main.thread.current");
   }
 
   function currentWorkbenchPath(): string {
-    return `${mainWindow.selectedWorkspace || "workspace"} / ${sectionLabel()} / ${currentThreadTitle()}`;
+    if (mainWindow.section === "base") {
+      return `${mainWindow.selectedWorkspace || t("main.path.workspaceFallback")} / ${sectionLabel()}`;
+    }
+    return `${mainWindow.selectedWorkspace || t("main.path.workspaceFallback")} / ${sectionLabel()} / ${currentThreadTitle()}`;
   }
 
   function sectionLabel(section = mainWindow.section): string {
-    return SECTION_ITEMS.find((item) => item.section === section)?.label ?? "工作区";
+    const item = SECTION_ITEMS.find((entry) => entry.section === section);
+    return item ? t(item.labelKey) : t("main.section.workspace");
   }
 
   function sectionCount(section: ThreadSurfaceSection): number {
@@ -532,10 +701,12 @@
     }
 
     if (section === "base") {
+      const capabilityCount = mainWindow.shared?.data?.capabilities?.capabilities?.length ?? 0;
+      const assetCount = mainWindow.shared?.data?.hall?.assets?.length ?? 0;
       const builtinCount = mainWindow.shared?.data?.hall?.packs?.builtin?.length ?? 0;
       const userCount = mainWindow.shared?.data?.hall?.packs?.user?.length ?? 0;
       const siteCount = mainWindow.shared?.data?.hall?.sites?.length ?? 0;
-      return builtinCount + userCount + siteCount;
+      return capabilityCount + assetCount + builtinCount + userCount + siteCount;
     }
 
     return mainWindow.shared?.data?.neighbor?.neighbors?.length ?? 0;
@@ -544,12 +715,147 @@
   function runtimeSummaryLabel(): string {
     const runtimeStatus = mainWindow.shared?.data?.hall?.runtime?.summary?.status ?? "";
     if (runtimeStatus === "ok") {
-      return "runtime 正常";
+      return t("main.runtime.ok");
     }
     if (runtimeStatus) {
       return `runtime ${runtimeStatus}`;
     }
-    return "runtime 就绪";
+    return t("main.runtime.ready");
+  }
+
+  function baseToneClass(tone: "pass" | "warning" | "error" | "muted"): string {
+    if (tone === "pass") {
+      return "border-[#d7ead8] bg-[#edf8ef] text-[#1f6a33]";
+    }
+    if (tone === "warning") {
+      return "border-[#eadfb7] bg-[#fff7df] text-[#8b6400]";
+    }
+    if (tone === "error") {
+      return "border-[#eccfca] bg-[#fff0ee] text-[#8b3a2f]";
+    }
+    return "border-black/8 bg-[#f3f1eb] text-black/55";
+  }
+
+  function capabilitySourceLabel(source?: string): string {
+    if (source === "api") {
+      return t("main.base.source.api");
+    }
+    if (source === "local") {
+      return t("main.base.source.local");
+    }
+    if (source === "tmux") {
+      return t("main.base.source.tmux");
+    }
+    return t("main.base.source.none");
+  }
+
+  function assetSourceLabel(source?: string): string {
+    if (source === "service") {
+      return t("main.base.asset.service");
+    }
+    if (source === "runner") {
+      return t("main.base.asset.runner");
+    }
+    return t("main.base.asset.local");
+  }
+
+  function runtimeCategoryLabel(key?: string, fallback?: string): string {
+    if (key === "daemon") {
+      return t("main.base.category.daemon");
+    }
+    if (key === "deps") {
+      return t("main.base.category.deps");
+    }
+    if (key === "runner") {
+      return t("main.base.category.runner");
+    }
+    if (key === "inbound") {
+      return t("main.base.category.inbound");
+    }
+    return fallback || key || t("main.summary.none");
+  }
+
+  function hallRuntimeCategory(key: string) {
+    return (mainWindow.shared?.data?.hall?.runtime?.categories ?? []).find((entry) => entry.key === key) ?? null;
+  }
+
+  function hallAssetById(id: string) {
+    return (mainWindow.shared?.data?.hall?.assets ?? []).find((entry) => entry.id === id) ?? null;
+  }
+
+  function baseVitalEntries() {
+    const categories = mainWindow.shared?.data?.hall?.runtime?.categories ?? [];
+    const priorityKeys = ["daemon", "deps", "runner", "inbound"];
+    const priority = priorityKeys
+      .map((key) => categories.find((entry) => entry.key === key))
+      .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
+    const issues = categories.filter((entry) => entry.status && entry.status !== "pass" && !priorityKeys.includes(entry.key ?? ""));
+    return [...priority, ...issues].slice(0, 4);
+  }
+
+  function baseCapabilityCards(): BaseCapabilityCard[] {
+    const capabilities = mainWindow.shared?.data?.capabilities?.capabilities ?? [];
+    return capabilities.map((entry) => {
+      const missingAsset = entry.id === "tts"
+        ? hallAssetById("qwen-tts")
+        : entry.id === "asr"
+          ? hallAssetById("whisper")
+          : null;
+      const hasUnifiedTruth = entry.note !== "当前无统一真相源";
+      let statusLabel = t("main.base.state.unavailable");
+      let actionLabel = t("main.base.action.configure");
+      let tone: BaseCapabilityCard["tone"] = "warning";
+
+      if (entry.configured) {
+        statusLabel = t("main.base.state.available");
+        actionLabel = t("main.base.action.ready");
+        tone = "pass";
+      } else if (missingAsset && missingAsset.status !== "installed") {
+        actionLabel = t("main.base.action.install");
+        tone = missingAsset.status === "broken" ? "error" : "warning";
+      } else if (!hasUnifiedTruth) {
+        actionLabel = t("main.base.source.none");
+        tone = "muted";
+      } else if ((entry.note ?? "").includes("tmux")) {
+        tone = "muted";
+      }
+
+      return {
+        id: entry.id ?? "",
+        title: entry.title ?? "",
+        statusLabel,
+        actionLabel,
+        sourceLabel: capabilitySourceLabel(entry.source),
+        engineLabel: entry.model?.trim() || t("main.summary.none"),
+        missingLabel: missingAsset?.summary || entry.note?.trim() || t("main.summary.none"),
+        tone,
+      };
+    });
+  }
+
+  function baseAssetCards(): BaseAssetCard[] {
+    return (mainWindow.shared?.data?.hall?.assets ?? []).map((entry) => ({
+      id: entry.id ?? "",
+      title: entry.title ?? "",
+      sourceLabel: assetSourceLabel(entry.source),
+      statusLabel: entry.status === "installed"
+        ? t("main.base.state.installed")
+        : entry.status === "broken"
+          ? t("main.base.state.broken")
+          : t("main.base.state.missing"),
+      actionLabel: entry.action === "configure"
+        ? t("main.base.action.configure")
+        : entry.action === "install"
+          ? t("main.base.action.install")
+          : t("main.base.action.ready"),
+      summary: entry.summary?.trim() || t("main.summary.none"),
+      hint: entry.hint?.trim() || t("main.summary.none"),
+      tone: entry.status === "installed" ? "pass" : entry.status === "broken" ? "error" : "warning",
+    }));
+  }
+
+  function isBaseWideLayout(): boolean {
+    return mainWindow.section === "base" && !isRightPanelCollapsed;
   }
 
   function fmtDate(iso?: string): string {
@@ -558,7 +864,7 @@
     }
 
     try {
-      return new Date(iso).toLocaleString("zh-CN", {
+      return new Date(iso).toLocaleString(rendererLocaleTag(), {
         month: "short",
         day: "numeric",
         hour: "2-digit",
@@ -575,15 +881,15 @@
 
   function threadSourceLabel(source?: string): string {
     if (source === "web") {
-      return "web / electron";
+      return t("main.transport.web");
     }
     if (source === "feishu") {
-      return "feishu";
+      return t("main.transport.feishu");
     }
     if (source === "neighbor") {
-      return "neighbor";
+      return t("main.transport.neighbor");
     }
-    return source || "unknown";
+    return source || t("main.transport.unknown");
   }
 
   function currentPackCount(): number {
@@ -623,7 +929,7 @@
       return JSON.stringify(record);
     }
 
-    return "暂无";
+    return t("main.summary.none");
   }
 
   function recentStatusEntries(): string[] {
@@ -639,6 +945,13 @@
   }
 
   function workbenchGridClass(): string {
+    if (isBaseWideLayout()) {
+      if (isLeftPanelCollapsed) {
+        return "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)]";
+      }
+      return "grid min-h-0 flex-1 grid-cols-[248px_minmax(0,1fr)]";
+    }
+
     if (isLeftPanelCollapsed && isRightPanelCollapsed) {
       return "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)]";
     }
@@ -655,6 +968,13 @@
   }
 
   function headerGridClass(): string {
+    if (isBaseWideLayout()) {
+      if (isLeftPanelCollapsed) {
+        return "grid grid-cols-[minmax(0,1fr)] items-center border-b border-black/8 bg-white";
+      }
+      return "grid grid-cols-[248px_minmax(0,1fr)] items-center border-b border-black/8 bg-white";
+    }
+
     if (isLeftPanelCollapsed && isRightPanelCollapsed) {
       return "grid grid-cols-[148px_minmax(0,1fr)_40px] items-center border-b border-black/8 bg-white";
     }
@@ -671,6 +991,10 @@
   }
 
   function threadViewportWidthClass(): string {
+    if (mainWindow.section === "base") {
+      return "w-full max-w-[1180px]";
+    }
+
     if (isLeftPanelCollapsed && isRightPanelCollapsed) {
       return "w-full max-w-[1180px]";
     }
@@ -772,7 +1096,7 @@
         type="button"
         class="window-back-icon app-region-no-drag inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
         onclick={toggleLeftPanel}
-        aria-label={isLeftPanelCollapsed ? "展开左侧内容" : "收起左侧内容"}
+        aria-label={isLeftPanelCollapsed ? t("main.left.expand") : t("main.left.collapse")}
       >
         <img
           src={isLeftPanelCollapsed ? arrowRightLineIcon : arrowLeftLineIcon}
@@ -784,6 +1108,7 @@
 
     <div class="app-region-drag flex h-full items-center justify-between gap-4 px-4">
       <div class="min-w-0">
+        <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-black/28">Agata</p>
         <p class="truncate text-[12px] italic text-[#7a8090]">
           {currentWorkbenchPath()}
         </p>
@@ -792,7 +1117,7 @@
       <div class="shrink-0 flex items-center gap-2 text-[11px] text-black/45">
         <span>{runtimeSummaryLabel()}</span>
         <span>·</span>
-        <span>线程已连接</span>
+        <span>{t("main.runtime.connected")}</span>
       </div>
     </div>
 
@@ -801,7 +1126,7 @@
         type="button"
         class="window-expand-icon app-region-no-drag inline-flex size-7 items-center justify-center rounded-[8px] border border-black/8 bg-white transition hover:bg-black/[0.03] disabled:opacity-35"
         onclick={toggleRightPanel}
-        aria-label={isRightPanelCollapsed ? "展开右侧内容" : "收起右侧内容"}
+        aria-label={isRightPanelCollapsed ? t("main.right.expand") : t("main.right.collapse")}
       >
         <img
           src={isRightPanelCollapsed ? arrowLeftLineIcon : arrowRightLineIcon}
@@ -827,7 +1152,7 @@
                 >
                   <span class="flex items-center gap-2">
                     <img src={item.icon} alt="" class="size-4 shrink-0 opacity-80" />
-                    <span class="text-[13px] font-semibold">{item.label}</span>
+                    <span class="text-[13px] font-semibold">{t(item.labelKey)}</span>
                   </span>
                   <span class="rounded-full bg-black/[0.04] px-2 py-0.5 text-[11px] text-black/45">
                     {sectionCount(item.section)}
@@ -840,7 +1165,7 @@
           <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
             <div class="mb-2 flex items-center justify-between">
               <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                Workspaces
+                {t("main.workspaceList.title")}
               </p>
               <div class="flex items-center gap-2">
                 <span class="text-[11px] text-black/35">{workspaceItems().length}</span>
@@ -848,7 +1173,7 @@
                   type="button"
                   class="inline-flex size-7 items-center justify-center rounded-[10px] border border-black/8 bg-white text-black/55 transition hover:bg-black/[0.03] hover:text-[#1a1a1c]"
                   onclick={() => void createWorkspaceFromHeader()}
-                  aria-label="新建 workspace"
+                  aria-label={t("main.workspace.create")}
                 >
                   <img src={newWorkspaceIcon} alt="" class="size-4 shrink-0 opacity-75" />
                 </button>
@@ -857,7 +1182,7 @@
 
             {#if workspaceItems().length === 0}
               <div class="rounded-[14px] border border-dashed border-black/8 bg-white/70 px-3 py-4 text-[12px] text-black/40">
-                当前没有工作区。
+                {t("main.workspace.empty")}
               </div>
             {:else}
               <div class="space-y-1.5">
@@ -881,7 +1206,7 @@
                           type="button"
                           class="inline-flex size-7 items-center justify-center rounded-[10px] border border-black/8 bg-white text-black/55 transition hover:bg-black/[0.03] hover:text-[#1a1a1c]"
                           onclick={() => void createThreadFromWorkspace(workspace)}
-                          aria-label={`${workspace.name} 新建线程`}
+                          aria-label={t("main.thread.createNamed", { value: workspace.name })}
                         >
                           <img src={newThreadIcon} alt="" class="size-4 shrink-0 opacity-75" />
                         </button>
@@ -926,13 +1251,13 @@
               onclick={() => void openSettingsWindow()}
             >
               <img src={settingsLineIcon} alt="" class="size-4 shrink-0 opacity-75" />
-              <span>设置</span>
+              <span>{t("main.settings")}</span>
             </button>
           </div>
       </aside>
     {/if}
 
-    <main class="flex min-h-0 flex-col bg-white">
+    <main class:hidden={isBaseWideLayout()} class="flex min-h-0 flex-col bg-white">
       <div class="border-b border-black/8 bg-white px-5 py-4">
           <div class="flex items-start justify-between gap-4">
             <div class="min-w-0">
@@ -943,7 +1268,7 @@
                 {currentThreadTitle()}
               </h1>
               <p class="mt-1 truncate text-[12px] text-black/42">
-                {mainWindow.selectedWorkspacePath || "未选择工作区"}
+                {mainWindow.selectedWorkspacePath || t("main.workspace.unselected")}
               </p>
             </div>
 
@@ -955,7 +1280,7 @@
                     {threadSourceLabel(threadData.source)}
                   </span>
                   <span class="rounded-full border border-black/8 bg-[#f4f4f5] px-2.5 py-1 font-medium text-[#5f6678]">
-                    {threadData.writable ? "writable" : "readonly"}
+                    {threadData.writable ? t("main.thread.writable") : t("main.thread.readonly")}
                   </span>
                 </div>
                 {#if threadData.lastTurnAt}
@@ -969,7 +1294,7 @@
       <div class="min-h-0 flex-1 overflow-y-auto bg-white px-6 py-5">
           {#if mainWindow.loadState === "loading"}
             <div class="flex h-full items-center justify-center">
-              <p class="text-[13px] text-black/40">正在加载线程工作台…</p>
+              <p class="text-[13px] text-black/40">{t("main.loading.workbench")}</p>
             </div>
           {:else if mainWindow.loadState === "error"}
             <div class="flex h-full items-center justify-center">
@@ -980,22 +1305,22 @@
           {:else if !mainWindow.thread?.data?.thread}
             <div class="flex h-full items-center justify-center">
               <div class="rounded-[18px] border border-dashed border-black/8 bg-white px-5 py-6 text-center">
-                <p class="text-[13px] font-semibold text-[#1a1a1c]">当前没有线程</p>
-                <p class="mt-1 text-[12px] text-black/42">先从左侧工作区选择一个线程。</p>
+                <p class="text-[13px] font-semibold text-[#1a1a1c]">{t("main.thread.none")}</p>
+                <p class="mt-1 text-[12px] text-black/42">{t("main.thread.noneHint")}</p>
               </div>
             </div>
           {:else}
             <div class={`mx-auto flex ${threadViewportWidthClass()} flex-col gap-4`}>
               {#if (mainWindow.thread.data.thread.messages ?? []).length === 0}
                 <div class="rounded-[18px] border border-dashed border-black/8 bg-[#fbfbfc] px-5 py-6 text-center">
-                  <p class="text-[13px] font-semibold text-[#1a1a1c]">新线程已创建</p>
-                  <p class="mt-1 text-[12px] text-black/42">直接在下方 composer 输入第一条消息。</p>
+                  <p class="text-[13px] font-semibold text-[#1a1a1c]">{t("main.thread.new")}</p>
+                  <p class="mt-1 text-[12px] text-black/42">{t("main.thread.newHint")}</p>
                 </div>
               {:else}
                 {#each mainWindow.thread.data.thread.messages ?? [] as message, index}
                   <div class="space-y-2">
                     <div class="text-[10px] uppercase tracking-[0.16em] text-black/28">
-                      turn {index + 1}
+                      {t("main.turn", { value: index + 1 })}
                     </div>
 
                     {#if message.user}
@@ -1029,7 +1354,7 @@
           <div class={`mx-auto flex ${threadViewportWidthClass()} items-end gap-3 rounded-[14px] border border-black/8 bg-[#fbfbfc] px-3 py-2.5`}>
             <div class="min-w-0 flex-1">
               {#if isPending}
-                <p class="mb-1 text-[12px] text-black/42">正在等待回复…</p>
+                <p class="mb-1 text-[12px] text-black/42">{t("main.pendingReply")}</p>
               {/if}
               {#if composerError}
                 <p class="mb-1 text-[12px] text-red-500">{composerError}</p>
@@ -1037,17 +1362,85 @@
 
               <textarea
                 class="min-h-[72px] w-full resize-none bg-transparent text-[13px] leading-6 text-[#171719] outline-none placeholder:text-black/28 disabled:text-black/30"
-                placeholder="在这里输入消息"
+                placeholder={t("main.composer.placeholder")}
                 bind:value={composerInput}
                 onkeydown={handleComposerKeydown}
                 disabled={isComposerLocked}
               ></textarea>
 
               <div class="mt-1 flex items-center gap-2">
+                <Popover.Root bind:open={composerArmOpen} onOpenChange={handleComposerArmOpenChange}>
+                  <Popover.Trigger
+                    aria-label={t("main.arm.switch")}
+                    class="inline-flex h-7 max-w-full items-center gap-2 rounded-full border border-black/10 bg-white px-2.5 text-[11px] font-medium text-[#171719] transition hover:bg-[#f4f5f7]"
+                  >
+                    <img src={baseLineIcon} alt="" class="h-3.5 w-3.5 shrink-0 opacity-80" />
+                    <span class="truncate">{composerArmButtonLabel()}</span>
+                    <img src={chevronDownIcon} alt="" class="h-3.5 w-3.5 shrink-0 opacity-60" />
+                  </Popover.Trigger>
+
+                  <Popover.Portal>
+                    <Popover.Content
+                      side="top"
+                      align="start"
+                      sideOffset={10}
+                      class="z-50 w-[260px] overflow-hidden rounded-[14px] border border-[#d7d8dc] bg-white shadow-[0_16px_40px_rgba(15,23,42,0.16)] outline-none"
+                    >
+                      <div class="border-b border-[#ececf0] px-3 py-2.5">
+                        <p class="text-[12px] font-semibold text-[#111111]">{t("main.arm.switch")}</p>
+                        <p class="mt-1 text-[11px] text-black/45">{t("main.arm.scope")}</p>
+                        <label class="mt-2 flex items-center gap-2 rounded-[10px] border border-[#e4e5e8] bg-[#f7f7f8] px-2.5 py-2">
+                          <img src={searchLineIcon} alt="" class="h-3.5 w-3.5 shrink-0 opacity-45" />
+                          <input
+                            bind:value={composerModelQuery}
+                            class="w-full bg-transparent text-[12px] text-[#111111] outline-none placeholder:text-black/28"
+                            placeholder={t("main.arm.search")}
+                          />
+                        </label>
+                      </div>
+
+                      {#if composerArmState === "loading"}
+                        <div class="px-3 py-4 text-[12px] text-black/45">{t("main.arm.loading")}</div>
+                      {:else if composerArmState === "error"}
+                        <div class="px-3 py-4 text-[12px] text-red-500">{composerArmError || t("main.arm.loadFailed")}</div>
+                      {:else if filteredComposerArmItems.length === 0}
+                        <div class="px-3 py-4 text-[12px] text-black/45">{t("main.arm.none")}</div>
+                      {:else}
+                        <div class="max-h-[320px] overflow-auto py-1.5">
+                          {#each filteredComposerArmItems as item (item.key)}
+                            {@const selected = currentThreadRuntime().kind === item.kind && currentThreadRuntime().provider === item.provider}
+                            <button
+                              type="button"
+                              class={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition ${
+                                selected
+                                  ? "bg-[#f1f2f4] text-[#111111]"
+                                  : "text-[#171719] hover:bg-[#f7f8fa]"
+                              }`}
+                              onclick={() => void applyComposerArmSelection(item.kind, item.provider)}
+                              disabled={isSavingComposerArm}
+                            >
+                              <div class="min-w-0">
+                                <p class="truncate text-[12px] font-semibold">{item.label}</p>
+                                {#if item.note}
+                                  <p class="mt-0.5 text-[10px] text-black/40">{item.note}</p>
+                                {/if}
+                              </div>
+                              {#if selected}
+                                <span class="shrink-0 text-[10px] font-medium text-black/40">{t("main.current")}</span>
+                              {/if}
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+
                 <Popover.Root bind:open={composerModelOpen} onOpenChange={handleComposerModelOpenChange}>
                   <Popover.Trigger
-                    aria-label="切换模型"
-                    class={`inline-flex h-7 max-w-full items-center gap-2 rounded-full border px-2.5 text-[11px] font-medium transition ${
+                    aria-label={t("main.model.switch")}
+                    disabled={!canOpenComposerModelSwitcher()}
+                    class={`inline-flex h-7 max-w-full items-center gap-2 rounded-full border px-2.5 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
                       currentBrainModel()
                         ? "border-black/10 bg-white text-[#171719] hover:bg-[#f4f5f7]"
                         : "border-[#f0c36d] bg-[#fff7e7] text-[#8a5a00] hover:bg-[#fff1cf]"
@@ -1066,26 +1459,26 @@
                       class="z-50 w-[280px] overflow-hidden rounded-[14px] border border-[#d7d8dc] bg-white shadow-[0_16px_40px_rgba(15,23,42,0.16)] outline-none"
                     >
                       <div class="border-b border-[#ececf0] px-3 py-2.5">
-                        <p class="text-[12px] font-semibold text-[#111111]">切换模型</p>
-                        <p class="mt-1 text-[11px] text-black/45">只改当前工作区大脑模型。</p>
+                        <p class="text-[12px] font-semibold text-[#111111]">{t("main.model.switch")}</p>
+                        <p class="mt-1 text-[11px] text-black/45">{t("main.model.scope")}</p>
                         <label class="mt-2 flex items-center gap-2 rounded-[10px] border border-[#e4e5e8] bg-[#f7f7f8] px-2.5 py-2">
                           <img src={searchLineIcon} alt="" class="h-3.5 w-3.5 shrink-0 opacity-45" />
                           <input
                             bind:value={composerModelQuery}
                             class="w-full bg-transparent text-[12px] text-[#111111] outline-none placeholder:text-black/28"
-                            placeholder="搜索模型"
+                            placeholder={t("main.model.search")}
                           />
                         </label>
                       </div>
 
                       {#if composerModelState === "loading"}
-                        <div class="px-3 py-4 text-[12px] text-black/45">模型列表加载中</div>
+                        <div class="px-3 py-4 text-[12px] text-black/45">{t("main.model.loading")}</div>
                       {:else if composerModelState === "error"}
-                        <div class="px-3 py-4 text-[12px] text-red-500">{composerModelError || "模型列表加载失败"}</div>
+                        <div class="px-3 py-4 text-[12px] text-red-500">{composerModelError || t("main.model.loadFailed")}</div>
                       {:else if !hasAnyComposerModelCandidate()}
-                        <div class="px-3 py-4 text-[12px] text-black/45">当前没有可切换模型。</div>
+                        <div class="px-3 py-4 text-[12px] text-black/45">{t("main.model.none")}</div>
                       {:else if !hasComposerModelMatch}
-                        <div class="px-3 py-4 text-[12px] text-black/45">没有匹配模型。</div>
+                        <div class="px-3 py-4 text-[12px] text-black/45">{t("main.model.noMatch")}</div>
                       {:else}
                         <div class="max-h-[320px] overflow-auto py-1.5">
                           {#if composerModelClearVisible}
@@ -1096,41 +1489,34 @@
                               disabled={isSavingComposerModel}
                             >
                               <div class="min-w-0">
-                                <p class="truncate text-[12px] font-semibold">{CLEAR_COMPOSER_MODEL_LABEL}</p>
-                                <p class="mt-0.5 text-[10px] text-black/40">{CLEAR_COMPOSER_MODEL_NOTE}</p>
+                                <p class="truncate text-[12px] font-semibold">{composerModelClearLabel()}</p>
+                                <p class="mt-0.5 text-[10px] text-black/40">{composerModelClearNote()}</p>
                               </div>
                             </button>
                           {/if}
 
-                          {#each filteredComposerModelGroups as group (group.id)}
-                            <section class="border-t border-[#ececf0] first:border-t-0">
-                              <div class="px-3 pb-1 pt-2">
-                                <p class="text-[10px] font-semibold tracking-[0.14em] text-black/34 uppercase">{group.label}</p>
+                          {#each filteredComposerModelItems as item (item.key)}
+                            {@const selected = item.value === currentBrainModel()}
+                            <button
+                              type="button"
+                              class={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition ${
+                                selected
+                                  ? "bg-[#f1f2f4] text-[#111111]"
+                                  : "text-[#171719] hover:bg-[#f7f8fa]"
+                              }`}
+                              onclick={() => void applyComposerModelSelection(item.value)}
+                              disabled={isSavingComposerModel}
+                            >
+                              <div class="min-w-0">
+                                <p class="truncate text-[12px] font-semibold">{item.label}</p>
+                                {#if item.note}
+                                  <p class="mt-0.5 text-[10px] text-black/40">{item.note}</p>
+                                {/if}
                               </div>
-                              {#each group.items as item (item.key)}
-                                {@const selected = item.value === currentBrainModel()}
-                                <button
-                                  type="button"
-                                  class={`flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition ${
-                                    selected
-                                      ? "bg-[#f1f2f4] text-[#111111]"
-                                      : "text-[#171719] hover:bg-[#f7f8fa]"
-                                  }`}
-                                  onclick={() => void applyComposerModelSelection(item.value)}
-                                  disabled={isSavingComposerModel}
-                                >
-                                  <div class="min-w-0">
-                                    <p class="truncate text-[12px] font-semibold">{item.label}</p>
-                                    {#if item.note}
-                                      <p class="mt-0.5 text-[10px] text-black/40">{item.note}</p>
-                                    {/if}
-                                  </div>
-                                  {#if selected}
-                                    <span class="shrink-0 text-[10px] font-medium text-black/40">当前</span>
-                                  {/if}
-                                </button>
-                              {/each}
-                            </section>
+                              {#if selected}
+                                <span class="shrink-0 text-[10px] font-medium text-black/40">{t("main.current")}</span>
+                              {/if}
+                            </button>
                           {/each}
                         </div>
                       {/if}
@@ -1145,23 +1531,23 @@
               class="inline-flex h-8 shrink-0 items-center rounded-full bg-[#111214] px-3.5 text-[12px] font-semibold text-white transition hover:bg-[#27282c] disabled:bg-black/18 disabled:text-white/80"
               onclick={() => void submitComposer()}
               disabled={isComposerLocked || !composerInput.trim()}
-              title="Enter 发送，Shift+Enter 换行"
+              title={t("main.composer.sendHint")}
             >
-              发送
+              {t("main.composer.send")}
             </button>
           </div>
         </div>
       {:else if mainWindow.thread?.data?.thread}
         <div class="border-t border-black/8 bg-white px-5 py-4">
           <div class={`mx-auto ${threadViewportWidthClass()} text-[12px] text-black/42`}>
-            当前线程为只读，composer 已关闭。
+            {t("main.composer.readonly")}
           </div>
         </div>
       {/if}
     </main>
 
     {#if !isRightPanelCollapsed}
-      <aside class="flex min-h-0 flex-col border-l border-black/8 bg-[#fafafa]">
+      <aside class={`flex min-h-0 flex-col ${isBaseWideLayout() ? "bg-white" : "border-l border-black/8 bg-[#fafafa]"}`}>
           <div class="min-h-0 flex-1 overflow-y-auto px-3 py-4">
             {#if mainWindow.section === "workspace"}
               {@const workspaceInfoKey = observerSectionKey("workspace-info")}
@@ -1178,10 +1564,10 @@
                   >
                     <div>
                       <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                        当前工作区
+                        {t("main.workspace.current")}
                       </p>
                       <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                        {mainWindow.selectedWorkspace || "未选择"}
+                        {mainWindow.selectedWorkspace || t("main.none")}
                       </p>
                     </div>
                     <img
@@ -1195,7 +1581,7 @@
                     <div class="border-t border-black/6 px-3 py-3">
                       <div class="space-y-3 text-[12px]">
                         <div class="space-y-1">
-                          <div class="text-black/38">路径</div>
+                          <div class="text-black/38">{t("main.path")}</div>
                           <div class="flex items-center gap-2">
                             <p class="min-w-0 flex-1 truncate text-[#1a1a1c]">
                               {mainWindow.selectedWorkspacePath || "—"}
@@ -1205,7 +1591,7 @@
                                 type="button"
                                 class="inline-flex size-7 items-center justify-center rounded-[9px] border border-black/8 bg-white transition hover:bg-black/[0.03]"
                                 onclick={() => void openPathInFinder(mainWindow.selectedWorkspacePath)}
-                                aria-label="在 Finder 中打开工作区"
+                                aria-label={t("main.openInFinder")}
                               >
                                 <img src={finderLineIcon} alt="" class="size-4 shrink-0 opacity-75" />
                               </button>
@@ -1215,27 +1601,27 @@
 
                         <div class="grid grid-cols-2 gap-2">
                           <div class="border border-black/6 bg-white px-3 py-2.5">
-                            <p class="text-black/38">线程</p>
+                            <p class="text-black/38">{t("main.threads")}</p>
                             <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                               {activeWorkspace?.threads.length ?? 0}
                             </p>
                           </div>
                           <div class="border border-black/6 bg-white px-3 py-2.5">
-                            <p class="text-black/38">能力</p>
+                            <p class="text-black/38">{t("main.capabilities")}</p>
                             <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                               {currentCapabilityCount()}
                             </p>
                           </div>
                           <div class="border border-black/6 bg-white px-3 py-2.5">
-                            <p class="text-black/38">能力包</p>
+                            <p class="text-black/38">{t("main.packs")}</p>
                             <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                               {currentPackCount()}
                             </p>
                           </div>
                           <div class="border border-black/6 bg-white px-3 py-2.5">
-                            <p class="text-black/38">记忆</p>
+                            <p class="text-black/38">{t("main.memory")}</p>
                             <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                              {mainWindow.shared?.data?.profile?.memory?.enabled ? "启用中" : "关闭"}
+                              {mainWindow.shared?.data?.profile?.memory?.enabled ? t("main.memory.enabled") : t("main.memory.disabled")}
                             </p>
                           </div>
                         </div>
@@ -1259,7 +1645,7 @@
                   >
                     <div>
                       <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                        当前线程
+                        {t("main.thread.current")}
                       </p>
                       <p class="mt-1 truncate text-[13px] font-semibold text-[#1a1a1c]">
                         {currentThreadTitle()}
@@ -1276,25 +1662,25 @@
                     <div class="border-t border-black/6 px-3 py-3">
                       <div class="grid grid-cols-2 gap-2 text-[12px]">
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">状态</p>
+                          <p class="text-black/38">{t("main.status")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                            {mainWindow.thread?.data?.thread?.writable ? "可写" : "只读"}
+                            {mainWindow.thread?.data?.thread?.writable ? t("main.thread.writable") : t("main.thread.readonly")}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">消息</p>
+                          <p class="text-black/38">{t("main.messages")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {mainWindow.thread?.data?.thread?.messages?.length ?? 0}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">定时任务</p>
+                          <p class="text-black/38">{t("main.schedules")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {mainWindow.thread?.data?.schedules?.length ?? 0}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">最近更新</p>
+                          <p class="text-black/38">{t("main.updatedAt")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {fmtDate(mainWindow.thread?.data?.thread?.lastTurnAt)}
                           </p>
@@ -1304,7 +1690,7 @@
                       {#if statusEntries.length > 0}
                         <div class="mt-3 space-y-2">
                           <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                            最近事件
+                            {t("main.events.recent")}
                           </p>
                           {#each statusEntries as entry}
                             <div class="border border-black/6 bg-white px-3 py-2.5 text-[12px] leading-5 text-[#1a1a1c]">
@@ -1319,8 +1705,147 @@
               </div>
             {:else if mainWindow.section === "base"}
               {@const runtimeInfoKey = observerSectionKey("runtime-info")}
-              {@const packInfoKey = observerSectionKey("pack-info")}
+              {@const capabilityInfoKey = observerSectionKey("capability-info")}
+              {@const assetInfoKey = observerSectionKey("asset-info")}
+              {@const resourceInfoKey = observerSectionKey("resource-info")}
               <div class="space-y-3">
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(capabilityInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        {t("main.base.capabilityPanel")}
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        {t("main.base.capabilitySummary")}
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(capabilityInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(capabilityInfoKey)}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="grid grid-cols-2 gap-2 text-[12px]">
+                        {#each baseCapabilityCards() as capability}
+                          <div class="border border-black/6 bg-white px-3 py-2.5">
+                            <div class="flex items-start justify-between gap-3">
+                              <p class="font-semibold text-[#1a1a1c]">{capability.title}</p>
+                              <span class={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${baseToneClass(capability.tone)}`}>
+                                {capability.statusLabel}
+                              </span>
+                            </div>
+                            <div class="mt-2 space-y-1 leading-5 text-black/70">
+                              <p><span class="text-black/38">{t("main.base.field.source")}:</span> {capability.sourceLabel}</p>
+                              <p><span class="text-black/38">{t("main.base.field.engine")}:</span> {capability.engineLabel}</p>
+                              <p><span class="text-black/38">{t("main.base.field.missing")}:</span> {capability.missingLabel}</p>
+                              <p class="text-black/45">{capability.actionLabel}</p>
+                            </div>
+                          </div>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                </section>
+
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(assetInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        {t("main.base.assetsPanel")}
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        {t("main.base.assetsSummary")}
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(assetInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(assetInfoKey)}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="grid grid-cols-2 gap-2 text-[12px]">
+                        {#each baseAssetCards() as asset}
+                          <div class="border border-black/6 bg-white px-3 py-2.5">
+                            <div class="flex items-start justify-between gap-3">
+                              <p class="font-semibold text-[#1a1a1c]">{asset.title}</p>
+                              <span class={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${baseToneClass(asset.tone)}`}>
+                                {asset.statusLabel}
+                              </span>
+                            </div>
+                            <div class="mt-2 space-y-1 leading-5 text-black/70">
+                              <p><span class="text-black/38">{t("main.base.field.source")}:</span> {asset.sourceLabel}</p>
+                              <p>{asset.summary}</p>
+                              <p><span class="text-black/38">{t("main.base.field.missing")}:</span> {asset.hint}</p>
+                              <p class="text-black/45">{asset.actionLabel}</p>
+                            </div>
+                          </div>
+                        {/each}
+                      </div>
+                    </div>
+                  {/if}
+                </section>
+
+                <section class="overflow-hidden border-b border-black/8 bg-transparent">
+                  <button
+                    type="button"
+                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
+                    onclick={() => toggleSection(resourceInfoKey)}
+                  >
+                    <div>
+                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
+                        {t("main.base.resourcesPanel")}
+                      </p>
+                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                        {t("main.base.resourcesSummary")}
+                      </p>
+                    </div>
+                    <img
+                      src={chevronDownIcon}
+                      alt=""
+                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(resourceInfoKey) ? '-rotate-90' : ''}"
+                    />
+                  </button>
+
+                  {#if !isCollapsed(resourceInfoKey)}
+                    <div class="border-t border-black/6 px-3 py-3">
+                      <div class="grid grid-cols-3 gap-2 text-[12px]">
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">{t("main.base.builtin")}</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.shared?.data?.hall?.packs?.builtin?.length ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">{t("main.base.user")}</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.shared?.data?.hall?.packs?.user?.length ?? 0}
+                          </p>
+                        </div>
+                        <div class="border border-black/6 bg-white px-3 py-2.5">
+                          <p class="text-black/38">{t("main.base.sites")}</p>
+                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
+                            {mainWindow.shared?.data?.hall?.sites?.length ?? 0}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  {/if}
+                </section>
+
                 <section class="overflow-hidden border-b border-black/8 bg-transparent">
                   <button
                     type="button"
@@ -1329,10 +1854,10 @@
                   >
                     <div>
                       <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                        Runtime
+                        {t("main.base.vitalsPanel")}
                       </p>
                       <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                        {runtimeSummaryLabel()}
+                        {t("main.base.vitalsSummary")}
                       </p>
                     </div>
                     <img
@@ -1347,74 +1872,51 @@
                     <div class="border-t border-black/6 px-3 py-3">
                       <div class="grid grid-cols-2 gap-2 text-[12px]">
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">版本</p>
+                          <p class="text-black/38">{t("main.base.version")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {runtime?.appVersion ?? "—"}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">状态</p>
+                          <p class="text-black/38">{t("main.base.daemon")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                            {runtime?.summary?.status ?? "—"}
+                            {hallRuntimeCategory("daemon")?.message ?? runtime?.summary?.status ?? "—"}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">告警</p>
+                          <p class="text-black/38">{t("main.base.warnings")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {runtime?.summary?.warnings ?? 0}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">错误</p>
+                          <p class="text-black/38">{t("main.base.errors")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {runtime?.summary?.errors ?? 0}
                           </p>
                         </div>
                       </div>
-                    </div>
-                  {/if}
-                </section>
-
-                <section class="overflow-hidden border-b border-black/8 bg-transparent">
-                  <button
-                    type="button"
-                    class="flex w-full items-center justify-between gap-3 px-3 py-3 text-left"
-                    onclick={() => toggleSection(packInfoKey)}
-                  >
-                    <div>
-                      <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                        Base
-                      </p>
-                      <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                        当前基座信息
-                      </p>
-                    </div>
-                    <img
-                      src={chevronDownIcon}
-                      alt=""
-                      class="size-4 shrink-0 opacity-55 transition-transform {isCollapsed(packInfoKey) ? '-rotate-90' : ''}"
-                    />
-                  </button>
-
-                  {#if !isCollapsed(packInfoKey)}
-                    <div class="border-t border-black/6 px-3 py-3">
-                      <div class="grid grid-cols-3 gap-2 text-[12px]">
+                      <div class="mt-3 space-y-2 text-[12px]">
+                        {#each baseVitalEntries() as entry}
+                          <div class="border border-black/6 bg-white px-3 py-2.5">
+                            <div class="flex items-start justify-between gap-3">
+                              <p class="font-semibold text-[#1a1a1c]">
+                                {runtimeCategoryLabel(entry.key, entry.name)}
+                              </p>
+                              <span class={`inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${baseToneClass(entry.status === "error" ? "error" : entry.status === "warning" ? "warning" : "pass")}`}>
+                                {entry.status ?? "—"}
+                              </span>
+                            </div>
+                            <p class="mt-1 leading-5 text-black/70">{entry.message ?? "—"}</p>
+                            {#if entry.fixHint}
+                              <p class="mt-1 leading-5 text-black/45">{entry.fixHint}</p>
+                            {/if}
+                          </div>
+                        {/each}
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">Builtin</p>
-                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                            {mainWindow.shared?.data?.hall?.packs?.builtin?.length ?? 0}
-                          </p>
-                        </div>
-                        <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">User</p>
-                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                            {mainWindow.shared?.data?.hall?.packs?.user?.length ?? 0}
-                          </p>
-                        </div>
-                        <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">Sites</p>
-                          <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                            {mainWindow.shared?.data?.hall?.sites?.length ?? 0}
+                          <p class="text-black/38">{t("main.base.logPath")}</p>
+                          <p class="mt-1 break-all text-[12px] leading-5 text-[#1a1a1c]">
+                            {runtime?.logPath ?? "—"}
                           </p>
                         </div>
                       </div>
@@ -1435,10 +1937,10 @@
                   >
                     <div>
                       <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                        邻居状态
+                        {t("main.neighbor.panel")}
                       </p>
                       <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                        当前工作区邻居
+                        {t("main.neighbor.summary")}
                       </p>
                     </div>
                     <img
@@ -1453,25 +1955,25 @@
                     <div class="border-t border-black/6 px-3 py-3">
                       <div class="grid grid-cols-2 gap-2 text-[12px]">
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">reachable</p>
+                          <p class="text-black/38">{t("main.neighbor.reachable")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {neighbor?.summary?.reachableCount ?? 0}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">unread</p>
+                          <p class="text-black/38">{t("main.neighbor.unread")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {neighbor?.summary?.unreadCount ?? 0}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">neighbors</p>
+                          <p class="text-black/38">{t("main.neighbor.count")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {neighbor?.neighbors?.length ?? 0}
                           </p>
                         </div>
                         <div class="border border-black/6 bg-white px-3 py-2.5">
-                          <p class="text-black/38">last msg</p>
+                          <p class="text-black/38">{t("main.neighbor.lastMessage")}</p>
                           <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
                             {fmtDate(neighbor?.summary?.lastMessageAt)}
                           </p>
@@ -1489,10 +1991,10 @@
                   >
                     <div>
                       <p class="text-[11px] font-semibold uppercase tracking-[0.14em] text-black/35">
-                        Mailbox
+                        {t("main.mailbox.panel")}
                       </p>
                       <p class="mt-1 text-[13px] font-semibold text-[#1a1a1c]">
-                        最近消息
+                        {t("main.mailbox.summary")}
                       </p>
                     </div>
                     <img
@@ -1514,7 +2016,7 @@
                         </div>
                       {:else}
                         <div class="border border-black/6 bg-white px-3 py-2.5 text-[12px] text-black/42">
-                          暂无邻居消息。
+                          {t("main.mailbox.empty")}
                         </div>
                       {/if}
                     </div>

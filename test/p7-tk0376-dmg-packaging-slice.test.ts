@@ -24,8 +24,8 @@ describe("dmg packaging slice", () => {
   it("应只消费 .app 并调用 hdiutil 生成 dmg", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);
-    const appPath = path.join(root, "MsgCode.app");
-    const outputPath = path.join(root, "out", "MsgCode.dmg");
+    const appPath = path.join(root, "Agata.app");
+    const outputPath = path.join(root, "out", "Agata.dmg");
     const calls: Array<{ file: string; args: string[] }> = [];
 
     await writeFile(path.join(appPath, "Contents", "Info.plist"), "<plist />\n");
@@ -50,7 +50,7 @@ describe("dmg packaging slice", () => {
         const copiedCurrent = await fs.readlink(
           path.join(
             stagingRoot,
-            "MsgCode.app",
+            "Agata.app",
             "Contents",
             "Frameworks",
             "Electron Framework.framework",
@@ -66,7 +66,7 @@ describe("dmg packaging slice", () => {
 
     expect(result.appPath).toBe(appPath);
     expect(result.outputPath).toBe(outputPath);
-    expect(result.volumeName).toBe("MsgCode");
+    expect(result.volumeName).toBe("Agata");
     expect(result.signingStatus).toBe("not-implemented");
     expect(result.notarizationStatus).toBe("not-implemented");
     expect(existsSync(outputPath)).toBe(true);
@@ -80,12 +80,12 @@ describe("dmg packaging slice", () => {
   it("缺少 Info.plist 时应直接失败", async () => {
     const root = await makeTempRoot();
     tempRoots.push(root);
-    const appPath = path.join(root, "MsgCode.app");
+    const appPath = path.join(root, "Agata.app");
     await fs.mkdir(appPath, { recursive: true });
 
     await expect(buildDmg({
       appPath,
-      outputPath: path.join(root, "MsgCode.dmg"),
+      outputPath: path.join(root, "Agata.dmg"),
     })).rejects.toThrow("Invalid app bundle, missing Contents/Info.plist");
   });
 });

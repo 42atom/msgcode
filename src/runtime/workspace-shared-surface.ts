@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Diagnostic } from "../memory/types.js";
+import type { ProbeResult, StatusReport } from "../probe/types.js";
 import { getVersionInfo } from "../version.js";
 import { readWorkspaceCapabilitySurface, type WorkspaceCapabilitySurfaceData } from "./workspace-capabilities.js";
 import { readWorkspaceNeighborSurface, type WorkspaceNeighborSurfaceData } from "./workspace-neighbor.js";
@@ -32,8 +33,18 @@ export interface WorkspaceHallSurfaceData {
       name: string;
       status: string;
       message: string;
+      fixHint?: string;
     }>;
   };
+  assets: Array<{
+    id: string;
+    title: string;
+    source: string;
+    status: "installed" | "missing" | "broken";
+    summary: string;
+    hint: string;
+    action: "none" | "configure" | "install";
+  }>;
   packs: WorkspacePackSurfaceData;
   sites: Array<{
     id: string;
@@ -101,13 +112,16 @@ export async function readWorkspaceHallSurface(
   const { sites, warnings: siteWarnings } = await readSitesRegistry(workspacePath);
   warnings.push(...siteWarnings);
 
-  const runtime = await readRuntimeSurface();
+  const report = await readRuntimeReport();
+  const runtime = buildRuntimeSurface(report);
+  const assets = buildBaseAssets(report);
 
   return {
     data: {
       workspacePath,
       org,
       runtime,
+      assets,
       packs,
       sites,
     },
@@ -167,49 +181,202 @@ async function readOrgCard(
   return { org, warnings };
 }
 
-async function readRuntimeSurface(): Promise<WorkspaceHallSurfaceData["runtime"]> {
-  const versionInfo = getVersionInfo();
-  const base = {
-    appVersion: versionInfo.appVersion,
-    configPath: versionInfo.configPath,
-    logPath: path.join(os.homedir(), ".config/msgcode/log/msgcode.log"),
-  };
-
+async function readRuntimeReport(): Promise<StatusReport> {
   try {
     const { runAllProbes } = await import("../probe/index.js");
-    const report = await runAllProbes();
-    return {
-      ...base,
-      summary: {
-        status: report.summary.status,
-        warnings: report.summary.warnings,
-        errors: report.summary.errors,
-      },
-      categories: Object.entries(report.categories).map(([key, category]) => ({
-        key,
-        name: category.name,
-        status: category.status,
-        message: category.probes[0]?.message ?? "",
-      })),
-    };
+    return await runAllProbes();
   } catch (error) {
     return {
-      ...base,
+      version: "1.0",
+      timestamp: new Date().toISOString(),
       summary: {
         status: "error",
         warnings: 0,
         errors: 1,
       },
-      categories: [
-        {
-          key: "runtime",
+      categories: {
+        runtime: {
           name: "运行时",
           status: "error",
-          message: error instanceof Error ? error.message : String(error),
+          probes: [
+            {
+              name: "runtime",
+              status: "error",
+              message: error instanceof Error ? error.message : String(error),
+            },
+          ],
         },
-      ],
+      },
     };
   }
+}
+
+function buildRuntimeSurface(report: StatusReport): WorkspaceHallSurfaceData["runtime"] {
+  const versionInfo = getVersionInfo();
+  return {
+    appVersion: versionInfo.appVersion,
+    configPath: versionInfo.configPath,
+    logPath: path.join(os.homedir(), ".config/msgcode/log/msgcode.log"),
+    summary: {
+      status: report.summary.status,
+      warnings: report.summary.warnings,
+      errors: report.summary.errors,
+    },
+    categories: Object.entries(report.categories).map(([key, category]) => ({
+      key,
+      name: category.name,
+      status: category.status,
+      message: category.probes[0]?.message ?? "",
+      fixHint: category.probes[0]?.fixHint ?? "",
+    })),
+  };
+}
+
+function buildBaseAssets(report: StatusReport): WorkspaceHallSurfaceData["assets"] {
+  const depsProbe = findCategoryProbe(report, "deps");
+  const ttsProbe = findCategoryProbe(report, "tts");
+  const runnerProbe = findCategoryProbe(report, "runner");
+
+  const lmstudio = findDependencyCheck(depsProbe, "lmstudio");
+  const mlxWhisper = findDependencyCheck(depsProbe, "mlx_whisper");
+  const whisperModel = findDependencyCheck(depsProbe, "whisper_model");
+  const qwenHealth = readQwenHealth(ttsProbe);
+  const qwenReady = qwenHealth.rootOk && qwenHealth.pythonOk && qwenHealth.customModelOk;
+  const qwenPresent = [qwenHealth.rootOk, qwenHealth.pythonOk, qwenHealth.customModelOk].filter(Boolean).length;
+  const whisperReady = mlxWhisper?.available === true && whisperModel?.available === true;
+  const whisperPresent = [mlxWhisper?.available === true, whisperModel?.available === true].filter(Boolean).length;
+  const runnerDetails = asRecord(runnerProbe?.details);
+  const codexInstalled = runnerDetails?.installed === true;
+  const codexLoggedIn = runnerDetails?.loggedIn === true;
+
+  return [
+    {
+      id: "qwen-tts",
+      title: "Qwen TTS",
+      source: "local",
+      status: qwenReady ? "installed" : qwenPresent === 0 ? "missing" : "broken",
+      summary: qwenReady ? "语音输出资产可用" : qwenPresent === 0 ? "语音输出资产未安装" : "语音输出资产不完整",
+      hint: describeQwenGap(qwenHealth, ttsProbe?.fixHint),
+      action: qwenReady ? "none" : "install",
+    },
+    {
+      id: "whisper",
+      title: "Whisper",
+      source: "local",
+      status: whisperReady ? "installed" : whisperPresent === 0 ? "missing" : "broken",
+      summary: whisperReady ? "听觉识别资产可用" : whisperPresent === 0 ? "听觉识别资产未安装" : "听觉识别资产不完整",
+      hint: describeWhisperGap(mlxWhisper, whisperModel),
+      action: whisperReady ? "none" : "install",
+    },
+    {
+      id: "lmstudio",
+      title: "LM Studio",
+      source: "service",
+      status: lmstudio?.available === true ? "installed" : "missing",
+      summary: lmstudio?.available === true ? "本地模型服务已连接" : "本地模型服务未连接",
+      hint: lmstudio?.available === true
+        ? "当前本地模型接口可达"
+        : lmstudio?.error || "打开 LM Studio，并确认 API 地址可访问",
+      action: lmstudio?.available === true ? "none" : "configure",
+    },
+    {
+      id: "codex",
+      title: "Codex",
+      source: "runner",
+      status: codexInstalled && codexLoggedIn ? "installed" : !codexInstalled ? "missing" : "broken",
+      summary: codexInstalled && codexLoggedIn ? "Codex 执行臂可用" : !codexInstalled ? "Codex CLI 未安装" : "Codex 执行臂未就绪",
+      hint: runnerProbe?.fixHint || runnerProbe?.message || "当前执行臂状态未知",
+      action: codexInstalled && codexLoggedIn ? "none" : codexInstalled ? "configure" : "install",
+    },
+  ];
+}
+
+function findCategoryProbe(report: StatusReport, key: string): ProbeResult | undefined {
+  return report.categories[key]?.probes?.[0];
+}
+
+function findDependencyCheck(
+  probe: ProbeResult | undefined,
+  dependencyId: string,
+): { available?: boolean; error?: string } | null {
+  const details = asRecord(probe?.details);
+  const buckets = [
+    Array.isArray(details?.requiredForStart) ? details.requiredForStart : [],
+    Array.isArray(details?.requiredForJobs) ? details.requiredForJobs : [],
+    Array.isArray(details?.optional) ? details.optional : [],
+  ];
+
+  for (const bucket of buckets) {
+    const match = bucket.find((entry) => {
+      const record = asRecord(entry);
+      return record?.dependencyId === dependencyId;
+    });
+    if (match) {
+      const record = asRecord(match);
+      return {
+        available: record?.available === true,
+        error: typeof record?.error === "string" ? record.error : "",
+      };
+    }
+  }
+
+  return null;
+}
+
+function readQwenHealth(probe: ProbeResult | undefined): {
+  rootOk: boolean;
+  pythonOk: boolean;
+  customModelOk: boolean;
+  cloneModelOk: boolean;
+} {
+  const details = asRecord(probe?.details);
+  const health = asRecord(details?.qwenHealth);
+  return {
+    rootOk: health?.rootOk === true,
+    pythonOk: health?.pythonOk === true,
+    customModelOk: health?.customModelOk === true,
+    cloneModelOk: health?.cloneModelOk === true,
+  };
+}
+
+function describeQwenGap(
+  health: {
+    rootOk: boolean;
+    pythonOk: boolean;
+    customModelOk: boolean;
+    cloneModelOk: boolean;
+  },
+  fixHint?: string,
+): string {
+  const missing: string[] = [];
+  if (!health.rootOk) missing.push("Qwen TTS 根目录");
+  if (!health.pythonOk) missing.push("Qwen TTS Python");
+  if (!health.customModelOk) missing.push("CustomVoice 模型");
+  if (!health.cloneModelOk) missing.push("Clone 模型");
+  if (missing.length === 0) {
+    return "当前语音输出链路已可用";
+  }
+  return [missing.join(" / "), fixHint || ""].filter(Boolean).join("；");
+}
+
+function describeWhisperGap(
+  binary: { available?: boolean; error?: string } | null,
+  model: { available?: boolean; error?: string } | null,
+): string {
+  const missing: string[] = [];
+  if (binary?.available !== true) missing.push("mlx-whisper");
+  if (model?.available !== true) missing.push("Whisper 模型");
+  if (missing.length === 0) {
+    return "当前听觉识别链路已可用";
+  }
+  return [missing.join(" / "), binary?.error || "", model?.error || ""].filter(Boolean).join("；");
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
 }
 
 async function readSitesRegistry(

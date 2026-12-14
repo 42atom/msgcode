@@ -7,6 +7,7 @@ export type SettingsTheme = "system" | "light" | "dark";
 export type SettingsDensity = "compact" | "standard";
 export type SettingsCompletionNotification = "always" | "unfocused-only" | "off";
 export type SettingsLongTextSendKey = "enter" | "cmd-enter";
+export type SettingsLanguage = "zh" | "en";
 
 export interface DiagnosticLike {
   code?: string;
@@ -22,6 +23,7 @@ export interface RendererSelectOption {
 
 export interface RendererSettingsData {
   version?: number;
+  language?: SettingsLanguage;
   appearance?: {
     theme?: SettingsTheme;
     density?: SettingsDensity;
@@ -178,7 +180,9 @@ export interface RendererAgentDefaultsFile {
 export interface SettingsEnvelope {
   data?: {
     configDir?: string;
+    defaultWorkspaceRoot?: string;
     settings?: RendererSettingsFile;
+    runtimeGlobal?: RendererRuntimeGlobalFile;
     providerCatalog?: RendererProviderCatalogFile;
     providers?: RendererProvidersFile;
     agentDefaults?: RendererAgentDefaultsFile;
@@ -189,6 +193,10 @@ export interface SettingsEnvelope {
 export interface RendererRuntimeGlobalData {
   version?: number;
   updatedAtMs?: number;
+  workspace?: {
+    root?: string;
+    defaultDir?: string;
+  };
   transports?: {
     enabled?: string[];
     feishu?: {
@@ -403,6 +411,11 @@ export interface ThreadEnvelope {
       source?: string;
       writable?: boolean;
       lastTurnAt?: string;
+      runtime?: {
+        kind?: "agent" | "tmux";
+        provider?: string;
+        model?: string;
+      };
       messages?: Array<{ user?: string; assistant?: string }>;
     };
     workStatus?: {
@@ -467,13 +480,23 @@ export interface HallEnvelope {
         warnings?: number;
         errors?: number;
       };
-      categories?: Array<{
-        key?: string;
-        name?: string;
-        status?: string;
-        message?: string;
-      }>;
-    };
+    categories?: Array<{
+      key?: string;
+      name?: string;
+      status?: string;
+      message?: string;
+      fixHint?: string;
+    }>;
+  };
+    assets?: Array<{
+      id?: string;
+      title?: string;
+      source?: string;
+      status?: "installed" | "missing" | "broken";
+      summary?: string;
+      hint?: string;
+      action?: "none" | "configure" | "install";
+    }>;
     packs?: {
       builtin?: Array<{
         id?: string;

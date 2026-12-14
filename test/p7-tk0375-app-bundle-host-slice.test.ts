@@ -52,7 +52,13 @@ async function createFakeElectronApp(electronAppPath: string): Promise<void> {
 async function createDesktopAssets(rootPath: string): Promise<{ iconPath: string; trayIconPath: string }> {
   const iconPath = path.join(rootPath, "assets", "desktop", "app-icon.icns");
   const trayIconPath = path.join(rootPath, "assets", "desktop", "tray", "topbar-icon.svg");
+  const trayPngPath = path.join(rootPath, "assets", "desktop", "tray", "topbar-icon.png");
+  const tray2xPngPath = path.join(rootPath, "assets", "desktop", "tray", "topbar-icon@2x.png");
+  const tray3xPngPath = path.join(rootPath, "assets", "desktop", "tray", "topbar-icon@3x.png");
   await writeFile(iconPath, "fake icns");
+  await writeFile(trayPngPath, "fake png");
+  await writeFile(tray2xPngPath, "fake png 2x");
+  await writeFile(tray3xPngPath, "fake png 3x");
   await writeFile(trayIconPath, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\"></svg>\n");
   return { iconPath, trayIconPath };
 }
@@ -93,7 +99,7 @@ describe("app bundle host slice", () => {
     const root = await makeTempRoot();
     tempRoots.push(root);
     const bundleRoot = path.join(root, "bundle-root");
-    const outputPath = path.join(root, "MsgCode.app");
+    const outputPath = path.join(root, "Agata.app");
     await createFakeBundleRoot(bundleRoot);
     const desktopAssets = await createDesktopAssets(root);
 
@@ -119,6 +125,9 @@ describe("app bundle host slice", () => {
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "@types"))).toBe(false);
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "bundle-root", "runtime", "node_modules", "@cucumber"))).toBe(false);
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "app-icon.icns"))).toBe(true);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "topbar-icon.png"))).toBe(true);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "topbar-icon@2x.png"))).toBe(true);
+    expect(existsSync(path.join(outputPath, "Contents", "Resources", "topbar-icon@3x.png"))).toBe(true);
     expect(existsSync(path.join(outputPath, "Contents", "Resources", "topbar-icon.svg"))).toBe(true);
 
     const packageJson = await fs.readFile(path.join(outputPath, "Contents", "Resources", "app", "package.json"), "utf8");
@@ -131,7 +140,7 @@ describe("app bundle host slice", () => {
     expect(bootstrap).toContain("await import(pathToFileURL(entryPath).toString());");
 
     const plist = await fs.readFile(path.join(outputPath, "Contents", "Info.plist"), "utf8");
-    expect(plist).toContain("<string>MsgCode</string>");
+    expect(plist).toContain("<string>Agata</string>");
     expect(plist).toContain("<string>ai.msgcode.desktop</string>");
     expect(plist).toContain("<string>app-icon.icns</string>");
     expect(plist).toContain("<string>2.4.0-test</string>");
@@ -149,7 +158,7 @@ describe("app bundle host slice", () => {
 
     await expect(buildAppBundle({
       bundleRoot,
-      outputPath: path.join(root, "MsgCode.app"),
+      outputPath: path.join(root, "Agata.app"),
       signer: async () => {},
     })).rejects.toThrow("Missing appliance manifest");
   });

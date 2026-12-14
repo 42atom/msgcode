@@ -26,6 +26,7 @@ import {
     normalizeModelOverride,
 } from "./config.js";
 import { resolveCapabilityPreferenceCandidate } from "../runtime/capability-preferences.js";
+import { resolveEffectiveThreadRuntime } from "../runtime/thread-store.js";
 import { selectModelByDegrade, getDegradeState } from "../slo-degrade.js";
 import { runAgentToolLoop } from "./tool-loop.js";
 
@@ -53,9 +54,15 @@ export async function runAgentRoutedChat(options: AgentRoutedChatOptions): Promi
     const isDegrading = degradeState.level !== "LEVEL_0";
 
     const workspacePath = options.workspacePath;
+    const threadRuntime = workspacePath
+        ? await resolveEffectiveThreadRuntime({
+            workspacePath,
+            ...(options.chatId ? { chatId: options.chatId } : {}),
+        })
+        : null;
     let executorModel: string | undefined;
     let responderModel: string | undefined;
-    let modelBindingMode: "backend-single-source" | "workspace-dual-model" = "workspace-dual-model";
+    let modelBindingMode: "backend-single-source" | "workspace-dual-model" | "thread-single-source" = "workspace-dual-model";
 
     const backendPinnedModel = normalizeModelOverride(backendRuntime?.model);
     if (backendPinnedModel) {
@@ -64,7 +71,14 @@ export async function runAgentRoutedChat(options: AgentRoutedChatOptions): Promi
         modelBindingMode = "backend-single-source";
     }
 
-    if (!backendPinnedModel && workspacePath) {
+    const threadPinnedModel = normalizeModelOverride(threadRuntime?.runtime.model);
+    if (!backendPinnedModel && threadPinnedModel) {
+        executorModel = threadPinnedModel;
+        responderModel = threadPinnedModel;
+        modelBindingMode = "thread-single-source";
+    }
+
+    if (!backendPinnedModel && !threadPinnedModel && workspacePath) {
         try {
             const { getExecutorModel, getResponderModel } = await import("../config/workspace.js");
             executorModel = normalizeModelOverride(await getExecutorModel(workspacePath));
@@ -72,6 +86,10 @@ export async function runAgentRoutedChat(options: AgentRoutedChatOptions): Promi
         } catch {
             // 读取失败，使用 undefined
         }
+    }
+
+    if (!options.agentProvider && threadRuntime?.runtime.kind === "agent" && threadRuntime.runtime.provider) {
+        backendRuntime = resolveAgentBackendRuntime(threadRuntime.runtime.provider);
     }
 
     if (!backendPinnedModel && !executorModel && !responderModel && !options.agentProvider) {

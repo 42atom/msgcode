@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -48,10 +48,19 @@ async function runDefaultRuntimeBuilder(projectRoot: string): Promise<void> {
   });
 }
 
+async function removeLegacyReleaseOutputs(outputRoot: string, appName: string): Promise<void> {
+  if (appName === "MsgCode") {
+    return;
+  }
+
+  await rm(path.join(outputRoot, "MsgCode.app"), { recursive: true, force: true });
+  await rm(path.join(outputRoot, "MsgCode.dmg"), { force: true });
+}
+
 export async function buildRelease(options: BuildReleaseOptions): Promise<BuildReleaseResult> {
   const projectRoot = path.resolve(options.projectRoot);
   const outputRoot = path.resolve(options.outputRoot);
-  const appName = options.appName?.trim() || "MsgCode";
+  const appName = options.appName?.trim() || "Agata";
   const iconPath = path.resolve(options.iconPath || path.join(projectRoot, "assets", "desktop", "app-icon.icns"));
   const trayIconPath = path.resolve(options.trayIconPath || path.join(projectRoot, "assets", "desktop", "tray", "topbar-icon.svg"));
   const bundleRoot = path.join(outputRoot, "bundle-root");
@@ -59,6 +68,10 @@ export async function buildRelease(options: BuildReleaseOptions): Promise<BuildR
   const dmgPath = path.join(outputRoot, `${appName}.dmg`);
   const runtimeBuilder = options.runtimeBuilder || runDefaultRuntimeBuilder;
   const now = options.now || (() => new Date());
+
+  if (options.clean !== false) {
+    await removeLegacyReleaseOutputs(outputRoot, appName);
+  }
 
   await runtimeBuilder(projectRoot);
 

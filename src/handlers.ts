@@ -25,6 +25,7 @@ import { resolveAgentFeatures, resolveGlobalAgentProvider as resolveStructuredGl
 
 // 导入 tmux 模块
 import { type RunnerType } from "./tmux/session.js";
+import { normalizeRunnerOld } from "./tmux/runner-types.js";
 import { handleTmuxSend } from "./tmux/responder.js";
 
 // 导入 runtime 编排器
@@ -33,7 +34,7 @@ import * as session from "./runtime/session-orchestrator.js";
 // P5.6.2-R1: 导入会话窗口
 import { appendWindow } from "./session-window.js";
 // P5.6.13-R2: 导入线程存储
-import { ensureThread, appendAssistantTurn, appendTurn, getThreadInfo } from "./runtime/thread-store.js";
+import { ensureThread, appendAssistantTurn, appendTurn, getThreadInfo, resolveEffectiveThreadRuntime } from "./runtime/thread-store.js";
 import { renderUnknownCommandHint } from "./routes/cmd-info.js";
 import { looksLikeSlashCommand } from "./routes/commands.js";
 import { assembleAgentContext } from "./runtime/context-policy.js";
@@ -240,7 +241,7 @@ export abstract class BaseHandler implements CommandHandler {
             //     return autoSkill;
             // }
 
-            const r = await session.resolveRunner(context.projectDir);
+            const r = await session.resolveRunner(context.projectDir, context.chatId);
             if (r.blockedReason) return { success: false, error: r.blockedReason };
             const styled = await buildTmuxStylePreamble(context.projectDir, trimmed);
             if (styled.meta) {
@@ -553,10 +554,19 @@ export class RuntimeRouterHandler implements CommandHandler {
 
         // === 非 slash 命令：消息路由（先 kind 再 provider/client）===
         // P5.6.14-R2: 顶层只按 runtime.kind 分流
+        const resolvedThreadRuntime = context.projectDir
+            ? await resolveEffectiveThreadRuntime({
+                workspacePath: context.projectDir,
+                chatId: context.chatId,
+            })
+            : null;
         if (context.projectDir) {
             try {
-                const kind = await getRuntimeKind(context.projectDir);
-                const client = await getTmuxClient(context.projectDir);
+                const kind = resolvedThreadRuntime?.runtime.kind ?? await getRuntimeKind(context.projectDir);
+                const client = resolvedThreadRuntime?.runtime.tmuxClient
+                    || resolvedThreadRuntime?.runtime.provider
+                    || await getTmuxClient(context.projectDir);
+                const runnerOld = normalizeRunnerOld(client) || "codex";
                 const mode = await getPolicyMode(context.projectDir);
 
                 // tmux 透传链路
@@ -589,7 +599,7 @@ export class RuntimeRouterHandler implements CommandHandler {
                         {
                             projectDir: context.projectDir,
                             runnerType: "tmux",
-                            runnerOld: client === "none" ? "codex" : client,
+                            runnerOld,
                             attachments: context.originalMessage.attachments,
                         }
                     );
@@ -618,9 +628,10 @@ export class RuntimeRouterHandler implements CommandHandler {
         const voiceMode = getVoiceReplyMode(context.chatId);
         const ttsPrefs = getTtsPrefs(context.chatId);
 
-        // 单源化：Agent Backend 仅从全局 AGENT_BACKEND 读取
-        const provider = resolveGlobalAgentProvider();
-        const providerSource = "json";
+        const provider = resolvedThreadRuntime?.runtime.kind === "agent" && resolvedThreadRuntime.runtime.provider
+            ? resolvedThreadRuntime.runtime.provider
+            : resolveGlobalAgentProvider();
+        const providerSource = resolvedThreadRuntime?.source === "thread" ? "thread" : "json";
         const run = beginRun({
             source: "message",
             kind: "light",
@@ -721,6 +732,7 @@ export class RuntimeRouterHandler implements CommandHandler {
                     prompt: assembledContext.prompt,
                     system: personaContent,
                     ...(context.projectDir ? { workspacePath: context.projectDir } : {}),
+                    chatId: context.chatId,
                     agentProvider: provider,
                     traceId,
                     runContext: {
@@ -840,10 +852,12 @@ export class RuntimeRouterHandler implements CommandHandler {
                         let threadInfo = getThreadInfo(context.chatId);
                         if (!threadInfo) {
                             const runtimeMeta = {
-                                kind: "agent" as const,
-                                // P5.7-R9-T6: 使用中性语义 agent-backend
-                                provider: provider === "none" ? "agent-backend" : provider,
-                                tmuxClient: undefined,
+                                ...(resolvedThreadRuntime?.runtime ?? {
+                                    kind: "agent" as const,
+                                    provider: provider === "none" ? "agent-backend" : provider,
+                                    model: "",
+                                    tmuxClient: undefined,
+                                }),
                             };
                             await ensureThread(context.chatId, context.projectDir, trimmed, runtimeMeta);
                         }
@@ -903,10 +917,12 @@ export class RuntimeRouterHandler implements CommandHandler {
                     if (!threadInfo) {
                         // 首次消息，创建新线程
                         const runtimeMeta = {
-                            kind: "agent" as const,
-                            // P5.7-R9-T6: 使用中性语义 agent-backend
-                            provider: provider === "none" ? "agent-backend" : provider,
-                            tmuxClient: undefined,
+                            ...(resolvedThreadRuntime?.runtime ?? {
+                                kind: "agent" as const,
+                                provider: provider === "none" ? "agent-backend" : provider,
+                                model: "",
+                                tmuxClient: undefined,
+                            }),
                         };
                         await ensureThread(context.chatId, context.projectDir, trimmed, runtimeMeta);
                         }

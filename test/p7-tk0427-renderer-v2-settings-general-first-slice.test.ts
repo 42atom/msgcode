@@ -33,6 +33,7 @@ describe("tk0427: renderer-v2 settings general first slice", () => {
     delete process.env.MSGCODE_ENV_BOOTSTRAPPED;
 
     const result = await runPatchGlobalSettings({
+      language: "zh",
       appearance: {
         theme: "dark",
         density: "compact",
@@ -56,6 +57,7 @@ describe("tk0427: renderer-v2 settings general first slice", () => {
     expect(result.path).toBe(persistedPath);
     expect(result.exists).toBe(true);
     expect(result.source).toBe("settings.json");
+    expect(result.data.language).toBe("zh");
     expect(result.data.appearance.theme).toBe("dark");
     expect(result.data.appearance.density).toBe("compact");
     expect(result.data.notifications.completionPolicy).toBe("always");
@@ -63,6 +65,7 @@ describe("tk0427: renderer-v2 settings general first slice", () => {
     expect(result.data.input.enterToSend).toBe(false);
     expect(result.data.input.longTextSendKey).toBe("enter");
     expect(result.data.window.preventSleepWhileRunning).toBe(true);
+    expect(persisted.language).toBe("zh");
     expect(persisted.appearance.theme).toBe("dark");
     expect(persisted.notifications.completionPolicy).toBe("always");
     expect(persisted.input.longTextSendKey).toBe("enter");
@@ -70,6 +73,10 @@ describe("tk0427: renderer-v2 settings general first slice", () => {
   });
 
   it("rejects unsupported General fields loudly", async () => {
+    await expect(runPatchGlobalSettings({
+      language: "jp",
+    } as never)).rejects.toThrow("global settings patch.language must be one of: zh, en");
+
     await expect(runPatchGlobalSettings({
       appearance: {
         theme: "dark",

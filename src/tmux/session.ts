@@ -9,17 +9,18 @@
  * - 注意：不存在 "claude-code" 可执行文件；这里的 "claude-code" 表示 `claude --dangerously-skip-permissions`
  */
 
-import { exec, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 
 import { logger } from "../logger/index.js";
 import { CodexOutputReader, readCodexSessionMeta } from "../output/codex-reader.js";
+import { resolveTmuxBinaryPath } from "./binary.js";
 import { upsertSession, updateSessionStopTime, getSession } from "./registry.js";
 import { normalizeRunnerType } from "./runner-types.js";
 export type { RunnerType, RunnerTypeOld } from "./runner-types.js";
 import type { RunnerType, RunnerTypeOld } from "./runner-types.js";
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const READY_WAIT_TIMEOUT_MS = 15000; // /start 等待就绪的上限（Codex 首次启动可能较慢）
 const STARTUP_SLOW_THRESHOLD_MS = 10000; // 超过该阈值视为启动异常
 
@@ -62,6 +63,18 @@ function shellEscapeSingleQuote(str: string): string {
 function buildSafeCdCommand(dir: string): string {
     // 使用 cd -- '<escaped>' 兼容空格/特殊字符，避免被 shell 解释
     return `cd -- ${shellEscapeSingleQuote(dir)}`;
+}
+
+async function execTmux(
+    args: string[],
+    options?: { timeout?: number }
+): Promise<{ stdout: string; stderr: string }> {
+    const tmuxBin = await resolveTmuxBinaryPath();
+    const result = await execFileAsync(tmuxBin, args, { encoding: "utf8", ...options });
+    return {
+        stdout: String(result.stdout),
+        stderr: String(result.stderr),
+    };
 }
 
 /**
@@ -113,7 +126,7 @@ export class TmuxSession {
      */
     private static async getStatus(sessionName: string, runnerOld: RunnerTypeOld = "claude"): Promise<SessionStatus> {
         try {
-            const { stdout } = await execAsync(`tmux list-sessions -F "#{session_name}"`, { timeout: 5000 });
+            const { stdout } = await execTmux(["list-sessions", "-F", "#{session_name}"], { timeout: 5000 });
             if (!stdout.split("\n").includes(sessionName)) {
                 // 会话不存在，同步清理缓存（防止外部 tmux kill-session 后缓存不同步）
                 this.sessions.delete(sessionName);
@@ -121,8 +134,8 @@ export class TmuxSession {
             }
 
             // 检查进程是否在运行（通过检测提示符）
-            const { stdout: paneOutput } = await execAsync(
-                `tmux capture-pane -t ${sessionName} -p -S -100`,
+            const { stdout: paneOutput } = await execTmux(
+                ["capture-pane", "-t", sessionName, "-p", "-S", "-100"],
                 { timeout: 5000 }
             );
 
@@ -225,7 +238,7 @@ export class TmuxSession {
         // 检查会话是否已存在（不依赖 runner）
         let sessionExists = false;
         try {
-            await execAsync(`tmux has-session -t ${sessionName}`, { timeout: 2000 });
+            await execTmux(["has-session", "-t", sessionName], { timeout: 2000 });
             sessionExists = true;
         } catch {
             sessionExists = false;
@@ -246,7 +259,7 @@ export class TmuxSession {
                     desiredRunner: desiredRunnerOld,
                 });
                 try {
-                    await execAsync(`tmux kill-session -t ${sessionName}`, { timeout: 5000 });
+                    await execTmux(["kill-session", "-t", sessionName], { timeout: 5000 });
                 } catch {
                     // best-effort
                 }
@@ -297,9 +310,10 @@ export class TmuxSession {
             if (projectDir && !isSafePath(projectDir)) {
                 throw new Error(`Invalid project directory: ${projectDir}`);
             }
-            const dirArg = projectDir ? `-c ${shellEscapeSingleQuote(projectDir)}` : "";
-            // 注意：这里仍用 execAsync，需要 shell 转义；sendCommand 则无需
-            await execAsync(`tmux new-session -d -s ${sessionName} ${dirArg}`, { timeout: 5000 });
+            const newSessionArgs = projectDir
+                ? ["new-session", "-d", "-s", sessionName, "-c", projectDir]
+                : ["new-session", "-d", "-s", sessionName];
+            await execTmux(newSessionArgs, { timeout: 5000 });
 
             // T1: 根据 runnerOld 启动不同的命令
             if (normalizeRunnerOldFamily(desiredRunnerOld) === "claude") {
@@ -448,7 +462,7 @@ export class TmuxSession {
         const sessionName = this.getSessionName(groupName);
 
         try {
-            await execAsync(`tmux kill-session -t ${sessionName}`, { timeout: 5000 });
+            await execTmux(["kill-session", "-t", sessionName], { timeout: 5000 });
             this.sessions.delete(sessionName);
 
             // Session Registry: 更新停止时间
@@ -491,7 +505,7 @@ export class TmuxSession {
         // 2. 检查 tmux 实际状态
         let tmuxExists = false;
         try {
-            await execAsync(`tmux has-session -t ${sessionName}`, { timeout: 2000 });
+            await execTmux(["has-session", "-t", sessionName], { timeout: 2000 });
             tmuxExists = true;
         } catch {
             tmuxExists = false;
@@ -565,9 +579,10 @@ export class TmuxSession {
      * 注意：此方法为向后兼容保留，新代码应使用 sendTextLiteral + sendEnter
      */
     static async sendCommand(sessionName: string, command: string): Promise<void> {
+        const tmuxBin = await resolveTmuxBinaryPath();
         return new Promise((resolve, reject) => {
             let settled = false;
-            const proc = spawn("tmux", ["send-keys", "-t", sessionName, command, "Enter"]);
+            const proc = spawn(tmuxBin, ["send-keys", "-t", sessionName, command, "Enter"]);
 
             // 5秒超时计时器
             const timeoutId = setTimeout(() => {
@@ -604,10 +619,11 @@ export class TmuxSession {
      * 使用 tmux send-keys -l 发送字面量文本，不会解释特殊字符
      */
     static async sendTextLiteral(sessionName: string, text: string): Promise<void> {
+        const tmuxBin = await resolveTmuxBinaryPath();
         return new Promise((resolve, reject) => {
             let settled = false;
             // 使用 -l 标志发送字面量文本，避免特殊字符被 tmux 解释
-            const proc = spawn("tmux", ["send-keys", "-t", sessionName, "-l", text]);
+            const proc = spawn(tmuxBin, ["send-keys", "-t", sessionName, "-l", text]);
 
             const timeoutId = setTimeout(() => {
                 if (!settled && !proc.killed) {
@@ -643,10 +659,11 @@ export class TmuxSession {
      * 使用 C-m（carriage return）发送 Enter，比 "Enter" 字面量更可靠
      */
     static async sendEnter(sessionName: string): Promise<void> {
+        const tmuxBin = await resolveTmuxBinaryPath();
         return new Promise((resolve, reject) => {
             let settled = false;
             // 使用 C-m（ carriage return）代替 "Enter" 字面量，更可靠
-            const proc = spawn("tmux", ["send-keys", "-t", sessionName, "C-m"]);
+            const proc = spawn(tmuxBin, ["send-keys", "-t", sessionName, "C-m"]);
 
             const timeoutId = setTimeout(() => {
                 if (!settled && !proc.killed) {
@@ -720,7 +737,7 @@ export class TmuxSession {
      * 发送 ESC 键
      */
     static async sendEscape(sessionName: string): Promise<void> {
-        await execAsync(`tmux send-keys -t ${sessionName} Escape`, { timeout: 5000 });
+        await execTmux(["send-keys", "-t", sessionName, "Escape"], { timeout: 5000 });
     }
 
     /**
@@ -728,8 +745,8 @@ export class TmuxSession {
      */
     static async capturePane(sessionName: string, lines: number = 100): Promise<string> {
         try {
-            const { stdout } = await execAsync(
-                `tmux capture-pane -t ${sessionName} -p -S -${lines}`,
+            const { stdout } = await execTmux(
+                ["capture-pane", "-t", sessionName, "-p", "-S", `-${lines}`],
                 { timeout: 5000 }
             );
             return stdout.trim();

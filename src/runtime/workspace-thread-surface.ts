@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import type { Diagnostic } from "../memory/types.js";
 import { readWorkspaceStatusTail, type WorkspaceStatusRecord } from "./status-log.js";
+import { resolveEffectiveThreadRuntime } from "./thread-store.js";
 import { readWorkspacePeopleState } from "./workspace-people.js";
 import { parseSimpleFrontMatter } from "./simple-front-matter.js";
 
@@ -36,6 +37,11 @@ export interface WorkspaceCurrentThread {
   source: string;
   writable: boolean;
   lastTurnAt: string;
+  runtime: {
+    kind: "agent" | "tmux";
+    provider: string;
+    model: string;
+  };
   messages: WorkspaceThreadMessage[];
 }
 
@@ -90,8 +96,11 @@ export async function readWorkspaceThreadSurface(workspacePath: string): Promise
   const threads = await readWorkspaceThreadSummaries(workspacePath, warnings);
   const shared = await readWorkspaceThreadSharedSurfaceData(workspacePath, warnings);
   const currentThreadSummary = pickCurrentThread(threads, currentChat);
-  const currentThread = currentThreadSummary
+  const currentThreadBase = currentThreadSummary
     ? await readCurrentThread(currentThreadSummary.filePath, warnings)
+    : null;
+  const currentThread = currentThreadBase
+    ? await attachThreadRuntime(workspacePath, currentThreadBase)
     : null;
 
   return {
@@ -117,8 +126,11 @@ export async function readWorkspaceThreadDetailSurface(
   const threads = await readWorkspaceThreadSummaries(workspacePath, warnings);
   const shared = await readWorkspaceThreadSharedSurfaceData(workspacePath, warnings);
   const threadSummary = threads.find((thread) => thread.threadId === normalizedThreadId) ?? null;
-  const thread = threadSummary
+  const threadBase = threadSummary
     ? await readCurrentThread(threadSummary.filePath, warnings)
+    : null;
+  const thread = threadBase
+    ? await attachThreadRuntime(workspacePath, threadBase)
     : null;
 
   return {
@@ -293,6 +305,11 @@ async function readCurrentThread(filePath: string, warnings: Diagnostic[]): Prom
       source,
       writable: deriveThreadWritable(frontMatter, source),
       lastTurnAt: messages[messages.length - 1]?.at ?? createdAt,
+      runtime: {
+        kind: "agent",
+        provider: "",
+        model: "",
+      },
       messages,
     };
   } catch (error) {
@@ -331,6 +348,24 @@ function parseThreadMessages(body: string): WorkspaceThreadMessage[] {
   }
 
   return messages.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+async function attachThreadRuntime(
+  workspacePath: string,
+  thread: WorkspaceCurrentThread,
+): Promise<WorkspaceCurrentThread> {
+  const resolved = await resolveEffectiveThreadRuntime({
+    workspacePath,
+    threadId: thread.threadId,
+  });
+  return {
+    ...thread,
+    runtime: {
+      kind: resolved.runtime.kind,
+      provider: resolved.runtime.provider,
+      model: resolved.runtime.model,
+    },
+  };
 }
 
 function deriveThreadTitle(frontMatter: Record<string, string>, filePath: string): string {

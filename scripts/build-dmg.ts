@@ -13,8 +13,8 @@ function usage(exitCode = 2): never {
 }
 
 function parseArgs(argv: string[]): CliOptions {
-  let appPath = path.join(process.cwd(), "artifacts", "desktop", "MsgCode.app");
-  let outputPath = path.join(process.cwd(), "artifacts", "desktop", "MsgCode.dmg");
+  let appPath = path.join(process.cwd(), "artifacts", "desktop", "Agata.app");
+  let outputPath = path.join(process.cwd(), "artifacts", "desktop", "Agata.dmg");
   let clean = true;
 
   for (let index = 0; index < argv.length; index += 1) {

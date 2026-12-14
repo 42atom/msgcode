@@ -19,10 +19,15 @@ import {
   getAgentDefaultsConfigPath,
   getProvidersConfigPath,
   getRuntimeGlobalConfigPath,
+  readRuntimeGlobalConfig,
+  resolveActiveAgentLane,
+  resolveApiProviderRuntime,
+  resolveLocalProviderRuntime,
   writeAgentDefaultsConfig,
   writeProvidersConfig,
   writeRuntimeGlobalConfig,
 } from "../config/user-config.js";
+import { getDefaultWorkspaceRootPath } from "../config/workspace-root.js";
 
 const DEFAULT_GLOBAL_SOUL = `# SOUL
 
@@ -54,6 +59,16 @@ export interface EnsureWorkspaceFirstRunResult {
   workspacePath: string;
   created: string[];
   existing: string[];
+}
+
+export interface FirstRunReadyState {
+  ready: boolean;
+  reasons: string[];
+  defaultWorkspaceRoot: string;
+  workspaceRoot: string;
+  activeLane: "api" | "local" | "tmux" | null;
+  providerId: string;
+  modelId: string;
 }
 
 async function ensureDir(dirPath: string): Promise<void> {
@@ -166,4 +181,72 @@ export async function ensureWorkspaceFirstRun(args: {
   }
 
   return result;
+}
+
+export function readFirstRunReadyState(
+  env: NodeJS.ProcessEnv = process.env,
+): FirstRunReadyState {
+  const defaultWorkspaceRoot = getDefaultWorkspaceRootPath();
+  const reasons: string[] = [];
+  let workspaceRoot = "";
+  let activeLane: FirstRunReadyState["activeLane"] = null;
+  let providerId = "";
+  let modelId = "";
+
+  try {
+    const runtimeGlobal = readRuntimeGlobalConfig(env);
+    workspaceRoot = typeof runtimeGlobal.workspace?.root === "string"
+      ? runtimeGlobal.workspace.root.trim()
+      : "";
+  } catch (error) {
+    reasons.push(error instanceof Error ? error.message : String(error));
+  }
+
+  if (!workspaceRoot) {
+    reasons.push("runtime_global.json 缺少 workspace.root");
+  }
+
+  try {
+    activeLane = resolveActiveAgentLane(env);
+  } catch (error) {
+    reasons.push(error instanceof Error ? error.message : String(error));
+  }
+
+  if (activeLane === "tmux") {
+    reasons.push("first-run 不接受 tmux 作为当前执行臂");
+  }
+
+  if (activeLane === "api") {
+    try {
+      const runtime = resolveApiProviderRuntime(undefined, env);
+      providerId = runtime.providerId;
+      modelId = runtime.model ?? "";
+    } catch (error) {
+      reasons.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (activeLane === "local") {
+    try {
+      const runtime = resolveLocalProviderRuntime(undefined, env);
+      providerId = runtime.providerId;
+      modelId = runtime.model ?? "";
+    } catch (error) {
+      reasons.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  if (activeLane && activeLane !== "tmux" && !modelId) {
+    reasons.push("当前 provider 缺少默认聊天模型");
+  }
+
+  return {
+    ready: reasons.length === 0,
+    reasons,
+    defaultWorkspaceRoot,
+    workspaceRoot,
+    activeLane,
+    providerId,
+    modelId,
+  };
 }

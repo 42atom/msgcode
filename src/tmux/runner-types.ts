@@ -30,3 +30,14 @@ export function normalizeRunnerType(runner: RunnerTypeOld): RunnerType {
     void runner;
     return "tmux";
 }
+
+/**
+ * 收窄外部传入的 tmux client 到历史 runnerOld 真相
+ */
+export function normalizeRunnerOld(raw?: string): RunnerTypeOld | undefined {
+    const normalized = (raw || "").trim().toLowerCase();
+    if (normalized === "codex" || normalized === "claude-code" || normalized === "claude") {
+        return normalized;
+    }
+    return undefined;
+}

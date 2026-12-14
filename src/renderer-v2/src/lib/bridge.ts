@@ -11,7 +11,9 @@ import type {
   PatchSettingsChannelsFeishuRequest,
   ProbeSettingsProviderRequest,
   PatchGlobalSettingsRequest,
+  PatchRuntimeGlobalWorkspaceRequest,
   PatchSettingsProvidersRequest,
+  PatchThreadRuntimeRequest,
   PatchWorkspaceCapabilityRequest,
   PatchWorkspaceSettingsRequest,
   ReadWorkspaceSettingsRequest,
@@ -64,6 +66,10 @@ export const bridge = {
     return await window.msgcodeThreadSurface.patchGlobalSettings(request) as T;
   },
 
+  async patchRuntimeGlobalWorkspace<T = unknown>(request: PatchRuntimeGlobalWorkspaceRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchRuntimeGlobalWorkspace(request) as T;
+  },
+
   async patchSettingsProviders<T = unknown>(request: PatchSettingsProvidersRequest): Promise<T> {
     return await window.msgcodeThreadSurface.patchSettingsProviders(request) as T;
   },
@@ -100,6 +106,10 @@ export const bridge = {
     return await window.msgcodeThreadSurface.patchWorkspaceCapability(request) as T;
   },
 
+  async patchThreadRuntime<T = unknown>(request: PatchThreadRuntimeRequest): Promise<T> {
+    return await window.msgcodeThreadSurface.patchThreadRuntime(request) as T;
+  },
+
   onThreadUpdate(callback: (event: ThreadUpdateEvent) => void): () => void {
     return window.msgcodeThreadSurface.onThreadUpdate(callback);
   }
@@ -107,12 +117,14 @@ export const bridge = {
 
 export type {
   PatchGlobalSettingsRequest,
+  PatchRuntimeGlobalWorkspaceRequest,
   PatchSettingsChannelsFeishuBindingRequest,
   PatchSettingsCapabilityPreferencesRequest,
   PatchSettingsChannelsFeishuRequest,
   PatchSettingsIdentityRequest,
   ProbeSettingsProviderRequest,
   PatchSettingsProvidersRequest,
+  PatchThreadRuntimeRequest,
   PatchWorkspaceCapabilityRequest,
   PatchWorkspaceSettingsRequest,
 };

@@ -1145,7 +1145,12 @@ export async function handleMessage(
     if (backgroundTaskId && route.projectDir && result.response) {
       try {
         const { appendWindow } = await import("./session-window.js");
-        const { ensureThread, appendTurn, getThreadInfo } = await import("./runtime/thread-store.js");
+        const {
+          ensureThread,
+          appendTurn,
+          getThreadInfo,
+          resolveEffectiveThreadRuntime,
+        } = await import("./runtime/thread-store.js");
 
         await appendWindow(route.projectDir, message.chatId, {
           role: "user",
@@ -1163,11 +1168,11 @@ export async function handleMessage(
 
         let threadInfo = getThreadInfo(message.chatId);
         if (!threadInfo) {
-          await ensureThread(message.chatId, route.projectDir, text, {
-            kind: "agent",
-            provider: "agent-backend",
-            tmuxClient: undefined,
+          const { runtime } = await resolveEffectiveThreadRuntime({
+            workspacePath: route.projectDir,
+            chatId: message.chatId,
           });
+          await ensureThread(message.chatId, route.projectDir, text, runtime);
         }
         await appendTurn(message.chatId, text, result.response);
       } catch (error) {

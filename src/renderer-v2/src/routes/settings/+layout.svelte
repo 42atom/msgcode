@@ -6,22 +6,23 @@
   import settingsLineIcon from "$lib/assets/icons/settings-line.svg";
   import userLineIcon from "$lib/assets/icons/user-line.svg";
   import workspaceLineIcon from "$lib/assets/icons/workspace-line.svg";
+  import { t } from "$lib/i18n.svelte.js";
 
   let { children } = $props();
 
   const LIVE_SETTINGS_NAV = [
-    { label: "通用", routeId: "/settings", icon: settingsLineIcon },
-    { label: "能力偏好", routeId: "/settings/capabilities", icon: aiLineIcon },
-    { label: "我的身份", routeId: "/settings/my-identity", icon: userLineIcon },
-    { label: "工作空间", routeId: "/settings/workspace", icon: workspaceLineIcon },
-    { label: "API 提供商", routeId: "/settings/providers-api", icon: aiLineIcon },
-    { label: "本地提供商", routeId: "/settings/providers-local", icon: dockerModelIcon },
-    { label: "Channels", routeId: "/settings/channels/feishu", icon: linkLineIcon },
+    { labelKey: "settings.nav.general", routeId: "/settings", icon: settingsLineIcon },
+    { labelKey: "settings.nav.capabilities", routeId: "/settings/capabilities", icon: aiLineIcon },
+    { labelKey: "settings.nav.identity", routeId: "/settings/my-identity", icon: userLineIcon },
+    { labelKey: "settings.nav.workspace", routeId: "/settings/workspace", icon: workspaceLineIcon },
+    { labelKey: "settings.nav.providersApi", routeId: "/settings/providers-api", icon: aiLineIcon },
+    { labelKey: "settings.nav.providersLocal", routeId: "/settings/providers-local", icon: dockerModelIcon },
+    { labelKey: "settings.nav.channels", routeId: "/settings/channels/feishu", icon: linkLineIcon },
   ] as const;
 
   const LATER_SETTINGS_NAV = [
-    { label: "诊断" },
-    { label: "关于" },
+    { labelKey: "settings.nav.diagnostics" },
+    { labelKey: "settings.nav.about" },
   ] as const;
 
   function isActive(routeId: string): boolean {
@@ -36,6 +37,10 @@
   }
 </script>
 
+<svelte:head>
+  <title>Agata Settings</title>
+</svelte:head>
+
 <div class="grid h-screen grid-cols-[156px_minmax(0,1fr)] overflow-hidden bg-white text-[#111111]">
   <aside class="border-r border-[#e5e5e7] bg-[#efefef] px-2 py-2">
       <div class="w-[140px]">
@@ -48,14 +53,14 @@
               : 'text-black hover:bg-[#e5e5e5]/60'}"
           >
             <img src={item.icon} alt="" class="size-4 shrink-0 opacity-80" />
-            <span>{item.label}</span>
+            <span>{t(item.labelKey)}</span>
           </a>
         {/each}
 
         {#each LATER_SETTINGS_NAV as item}
           <div class="flex h-7 items-center gap-2 rounded-[4px] px-2 text-left text-[13px] leading-4 font-semibold text-black/55">
             <span class="size-4 shrink-0"></span>
-            <span>{item.label}</span>
+            <span>{t(item.labelKey)}</span>
           </div>
         {/each}
         </nav>

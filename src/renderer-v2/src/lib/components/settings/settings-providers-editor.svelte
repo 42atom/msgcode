@@ -89,7 +89,13 @@
     probing?: boolean;
   }
 
-  let { kind }: { kind: ProviderKind } = $props();
+  let {
+    kind,
+    onStateChange,
+  }: {
+    kind: ProviderKind;
+    onStateChange?: () => void;
+  } = $props();
 
   let pageState = $state<PageState>("loading");
   let saveState = $state<SaveState>("idle");
@@ -550,6 +556,7 @@
       );
       warnings = envelope?.warnings ?? [];
       pageState = "loaded";
+      onStateChange?.();
     } catch (error) {
       loadError = error instanceof Error ? error.message : String(error);
       pageState = "error";
@@ -569,6 +576,7 @@
       applyProviderState(next.providers, providerCatalogFile);
       warnings = [];
       pageState = "loaded";
+      onStateChange?.();
     } catch (error) {
       saveError = error instanceof Error ? error.message : String(error);
       await loadProviders();

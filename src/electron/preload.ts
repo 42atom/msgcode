@@ -4,11 +4,14 @@ import {
   getCreateWorkspaceChannel,
   getOpenSettingsWindowChannel,
   getPatchGlobalSettingsChannel,
+  getPatchRuntimeGlobalWorkspaceChannel,
   getPatchSettingsChannelsFeishuBindingChannel,
   getPatchSettingsChannelsFeishuChannel,
   getPatchSettingsIdentityChannel,
   getProbeSettingsProviderChannel,
   getPatchSettingsProvidersChannel,
+  getPatchThreadRuntimeChannel,
+  getPatchWorkspaceCapabilityChannel,
   getPatchWorkspaceSettingsChannel,
   getReadWorkspaceSettingsChannel,
   getThreadSurfaceReadChannel,
@@ -33,13 +36,16 @@ type ThreadSurfaceIpcChannel =
   | ReturnType<typeof getCreateThreadChannel>
   | ReturnType<typeof getSetWorkspaceMemoryEnabledChannel>
   | ReturnType<typeof getPatchGlobalSettingsChannel>
+  | ReturnType<typeof getPatchRuntimeGlobalWorkspaceChannel>
   | ReturnType<typeof getPatchSettingsProvidersChannel>
   | ReturnType<typeof getProbeSettingsProviderChannel>
   | ReturnType<typeof getPatchSettingsChannelsFeishuChannel>
   | ReturnType<typeof getPatchSettingsIdentityChannel>
   | ReturnType<typeof getPatchSettingsChannelsFeishuBindingChannel>
   | ReturnType<typeof getReadWorkspaceSettingsChannel>
-  | ReturnType<typeof getPatchWorkspaceSettingsChannel>;
+  | ReturnType<typeof getPatchWorkspaceSettingsChannel>
+  | ReturnType<typeof getPatchWorkspaceCapabilityChannel>
+  | ReturnType<typeof getPatchThreadRuntimeChannel>;
 
 type ThreadSurfaceSubscribeChannel =
   ReturnType<typeof getThreadUpdateChannel>;
@@ -63,6 +69,7 @@ export function createThreadSurfaceIpcWhitelist(
     getCreateThreadChannel(),
     getSetWorkspaceMemoryEnabledChannel(),
     getPatchGlobalSettingsChannel(),
+    getPatchRuntimeGlobalWorkspaceChannel(),
     getPatchSettingsProvidersChannel(),
     getProbeSettingsProviderChannel(),
     getPatchSettingsChannelsFeishuChannel(),
@@ -70,6 +77,8 @@ export function createThreadSurfaceIpcWhitelist(
     getPatchSettingsChannelsFeishuBindingChannel(),
     getReadWorkspaceSettingsChannel(),
     getPatchWorkspaceSettingsChannel(),
+    getPatchWorkspaceCapabilityChannel(),
+    getPatchThreadRuntimeChannel(),
   ]);
   const allowedSubscribe = new Set<ThreadSurfaceSubscribeChannel>([
     getThreadUpdateChannel(),

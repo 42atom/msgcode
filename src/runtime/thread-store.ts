@@ -28,14 +28,18 @@ export interface ThreadInfo {
     filePath: string;      // 绝对路径
     turnCount: number;
     createdAt: string;     // ISO 字符串
+    runtime: ThreadRuntimeState;
 }
 
-export interface RuntimeMeta {
+export interface ThreadRuntimeState {
     kind: "agent" | "tmux";
     provider: string;
+    model: string;
     tmuxClient?: string;
     desktopWritable?: boolean;
 }
+
+export type RuntimeMeta = ThreadRuntimeState;
 
 interface ThreadState {
     info: ThreadInfo;
@@ -99,20 +103,122 @@ function deriveTitleFromFilename(filePath: string): string {
     return title.trim() || baseName;
 }
 
-function parseStoredThread(filePath: string, content: string): StoredThreadState | null {
+function normalizeStoredRuntimeKind(raw: string | undefined): "agent" | "tmux" | undefined {
+    const normalized = (raw || "").trim().toLowerCase();
+    if (normalized === "agent" || normalized === "tmux") {
+        return normalized;
+    }
+    return undefined;
+}
+
+function normalizeStoredRuntimeProvider(raw: string | undefined): string | undefined {
+    const normalized = (raw || "").trim();
+    return normalized || undefined;
+}
+
+function normalizeStoredRuntimeModel(raw: string | undefined): string {
+    const normalized = (raw || "").trim();
+    if (!normalized || normalized.toLowerCase() === "auto") {
+        return "";
+    }
+    return normalized;
+}
+
+function normalizeStoredDesktopWritable(raw: string | undefined): boolean | undefined {
+    const normalized = (raw || "").trim().toLowerCase();
+    if (normalized === "true") return true;
+    if (normalized === "false") return false;
+    return undefined;
+}
+
+function buildStoredRuntimeState(
+    frontMatter: Record<string, string>,
+    transport: string,
+): ThreadRuntimeState {
+    const kind = normalizeStoredRuntimeKind(frontMatter.runtimeKind) || "agent";
+    const tmuxClient = normalizeStoredRuntimeProvider(frontMatter.tmuxClient);
+    return {
+        kind,
+        provider: normalizeStoredRuntimeProvider(frontMatter.agentProvider)
+            || (kind === "tmux" ? tmuxClient || "" : ""),
+        model: normalizeStoredRuntimeModel(frontMatter.model),
+        tmuxClient: kind === "tmux"
+            ? (tmuxClient || normalizeStoredRuntimeProvider(frontMatter.agentProvider))
+            : undefined,
+        desktopWritable: normalizeStoredDesktopWritable(frontMatter.desktopWritable)
+            ?? (transport === "web"),
+    };
+}
+
+function mergeThreadRuntimeState(
+    runtime: Partial<ThreadRuntimeState>,
+    fallback: ThreadRuntimeState,
+): ThreadRuntimeState {
+    const kind = runtime.kind ?? fallback.kind;
+    const provider = normalizeStoredRuntimeProvider(runtime.provider) || fallback.provider;
+    const model = typeof runtime.model === "string"
+        ? normalizeStoredRuntimeModel(runtime.model)
+        : fallback.model;
+    const desktopWritable = typeof runtime.desktopWritable === "boolean"
+        ? runtime.desktopWritable
+        : fallback.desktopWritable;
+    const tmuxClient = kind === "tmux"
+        ? normalizeStoredRuntimeProvider(runtime.tmuxClient)
+            || (provider === "codex" || provider === "claude-code" ? provider : undefined)
+            || fallback.tmuxClient
+        : undefined;
+
+    return {
+        kind,
+        provider,
+        model,
+        tmuxClient,
+        desktopWritable,
+    };
+}
+
+function buildEffectiveThreadRuntimeState(
+    runtime: Partial<ThreadRuntimeState>,
+    fallback: ThreadRuntimeState,
+): ThreadRuntimeState {
+    const merged = mergeThreadRuntimeState(runtime, fallback);
+    return {
+        ...merged,
+        model: normalizeStoredRuntimeModel(merged.model) || fallback.model,
+    };
+}
+
+function splitThreadDocument(content: string): {
+    frontMatterText: string;
+    frontMatter: Record<string, string>;
+    body: string;
+} | null {
     const match = content.match(/^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/);
     if (!match) {
         return null;
     }
+    return {
+        frontMatterText: match[1] ?? "",
+        frontMatter: parseSimpleFrontMatter(match[1] ?? ""),
+        body: match[2] ?? "",
+    };
+}
 
-    const frontMatter = parseSimpleFrontMatter(match[1] ?? "");
+function parseStoredThread(filePath: string, content: string): StoredThreadState | null {
+    const parsedDocument = splitThreadDocument(content);
+    if (!parsedDocument) {
+        return null;
+    }
+
+    const frontMatter = parsedDocument.frontMatter;
     const threadId = frontMatter.threadId?.trim() ?? "";
     const chatId = frontMatter.chatId?.trim() ?? "";
     if (!threadId || !chatId) {
         return null;
     }
 
-    const body = match[2] ?? "";
+    const transport = frontMatter.transport?.trim() || deriveTransport(chatId);
+    const body = parsedDocument.body;
     const turnHeaders = Array.from(body.matchAll(/^## Turn \d+ - (.+)$/gm))
         .map((header) => header[1]?.trim() ?? "")
         .filter(Boolean);
@@ -123,12 +229,13 @@ function parseStoredThread(filePath: string, content: string): StoredThreadState
             threadId,
             chatId,
             title: frontMatter.title?.trim() || deriveTitleFromFilename(filePath),
-            transport: frontMatter.transport?.trim() || deriveTransport(chatId),
+            transport,
             workspacePath: frontMatter.workspacePath?.trim() || path.dirname(path.dirname(path.dirname(filePath))),
             workspaceUid: frontMatter.workspaceUid?.trim() || undefined,
             filePath,
             turnCount: turnHeaders.length,
             createdAt: frontMatter.createdAt?.trim() || "",
+            runtime: buildStoredRuntimeState(frontMatter, transport),
         },
         lastTurnTime,
     };
@@ -212,6 +319,116 @@ function getThreadsDir(workspacePath: string): string {
     return path.join(workspacePath, ".msgcode", "threads");
 }
 
+async function listThreadFiles(workspacePath: string): Promise<string[]> {
+    return (await fs.readdir(getThreadsDir(workspacePath)))
+        .filter((name) => name.endsWith(".md"))
+        .sort((a, b) => a.localeCompare(b, "zh-CN"));
+}
+
+async function findExistingThreadByThreadId(workspacePath: string, threadId: string): Promise<StoredThreadState | null> {
+    try {
+        const fileNames = await listThreadFiles(workspacePath);
+        for (const fileName of fileNames) {
+            const filePath = path.join(getThreadsDir(workspacePath), fileName);
+            const content = await fs.readFile(filePath, "utf-8");
+            const parsed = parseStoredThread(filePath, content);
+            if (parsed?.info.threadId === threadId) {
+                return parsed;
+            }
+        }
+        return null;
+    } catch {
+        return null;
+    }
+}
+
+function pickCachedThreadByThreadId(threadId: string): ThreadState | undefined {
+    for (const state of threadCache.values()) {
+        if (state.info.threadId === threadId) {
+            return state;
+        }
+    }
+    return undefined;
+}
+
+async function resolveWorkspaceFallbackRuntime(workspacePath: string): Promise<ThreadRuntimeState> {
+    const {
+        DEFAULT_WORKSPACE_CONFIG,
+        loadWorkspaceConfig,
+    } = await import("../config/workspace.js");
+    const {
+        buildDefaultAgentDefaultsConfig,
+        readAgentDefaultsConfig,
+    } = await import("../config/user-config.js");
+
+    const workspaceConfig = await loadWorkspaceConfig(workspacePath);
+    let defaults = buildDefaultAgentDefaultsConfig();
+    try {
+        defaults = readAgentDefaultsConfig();
+    } catch {
+        defaults = buildDefaultAgentDefaultsConfig();
+    }
+
+    const runtimeKind = workspaceConfig["runtime.kind"]
+        || (workspaceConfig["runner.default"] === "codex" || workspaceConfig["runner.default"] === "claude-code"
+            ? "tmux"
+            : undefined)
+        || DEFAULT_WORKSPACE_CONFIG["runtime.kind"];
+
+    if (runtimeKind === "tmux") {
+        const provider = normalizeStoredRuntimeProvider(workspaceConfig["tmux.client"])
+            || (workspaceConfig["runner.default"] === "codex" || workspaceConfig["runner.default"] === "claude-code"
+                ? workspaceConfig["runner.default"]
+                : undefined)
+            || defaults.defaults.tmux.client
+            || DEFAULT_WORKSPACE_CONFIG["tmux.client"];
+        return {
+            kind: "tmux",
+            provider,
+            model: "",
+            tmuxClient: provider,
+        };
+    }
+
+    const defaultLane = defaults.activeLane === "api" ? "api" : "local";
+    const workspaceLane = workspaceConfig["runtime.lane"]
+        || (workspaceConfig["runner.default"] === "openai"
+            || workspaceConfig["runner.default"] === "minimax"
+            || workspaceConfig["runner.default"] === "deepseek"
+            ? "api"
+            : workspaceConfig["runner.default"] === "agent-backend"
+                || workspaceConfig["runner.default"] === "lmstudio"
+                || workspaceConfig["runner.default"] === "llama"
+                || workspaceConfig["runner.default"] === "claude"
+                ? "local"
+                : undefined)
+        || defaultLane;
+    const localProvider = normalizeStoredRuntimeProvider(workspaceConfig["provider.local"])
+        || defaults.defaults.local.provider
+        || "lmstudio";
+    const apiProvider = normalizeStoredRuntimeProvider(workspaceConfig["provider.api"])
+        || (workspaceConfig["agent.provider"] === "openai"
+            || workspaceConfig["agent.provider"] === "minimax"
+            || workspaceConfig["agent.provider"] === "deepseek"
+            ? workspaceConfig["agent.provider"]
+            : undefined)
+        || defaults.defaults.api.provider
+        || "minimax";
+    const storedTextModel = workspaceLane === "api"
+        ? normalizeStoredRuntimeModel(workspaceConfig["model.api.text"])
+        : normalizeStoredRuntimeModel(workspaceConfig["model.local.text"]);
+    const legacyTextModel = normalizeStoredRuntimeModel(
+        workspaceConfig["model.responder"] || workspaceConfig["model.executor"],
+    );
+
+    return {
+        kind: "agent",
+        provider: workspaceLane === "api" ? apiProvider : localProvider,
+        model: storedTextModel || legacyTextModel,
+        tmuxClient: undefined,
+    };
+}
+
 /**
  * 构建 front matter
  */
@@ -230,6 +447,7 @@ function buildFrontMatter(
         `createdAt: ${threadInfo.createdAt}`,
         `runtimeKind: ${runtimeMeta.kind}`,
         `agentProvider: ${runtimeMeta.provider}`,
+        `model: ${normalizeStoredRuntimeModel(runtimeMeta.model)}`,
     ];
 
     if (threadInfo.workspaceUid) {
@@ -248,6 +466,34 @@ function buildFrontMatter(
     lines.push("---");
 
     return lines.join("\n");
+}
+
+function buildUpdatedThreadInfo(
+    base: ThreadInfo,
+    runtime: ThreadRuntimeState,
+): ThreadInfo {
+    return {
+        ...base,
+        runtime,
+    };
+}
+
+async function rewriteThreadRuntime(filePath: string, runtime: ThreadRuntimeState): Promise<StoredThreadState> {
+    const content = await fs.readFile(filePath, "utf-8");
+    const parsed = splitThreadDocument(content);
+    const stored = parseStoredThread(filePath, content);
+    if (!parsed || !stored) {
+        throw new Error(`thread markdown invalid: ${filePath}`);
+    }
+
+    const nextInfo = buildUpdatedThreadInfo(stored.info, runtime);
+    const frontMatter = buildFrontMatter(nextInfo, runtime);
+    await fs.writeFile(filePath, `${frontMatter}\n\n${parsed.body}`, { encoding: "utf-8" });
+
+    return {
+        ...stored,
+        info: nextInfo,
+    };
 }
 
 /**
@@ -302,6 +548,7 @@ export async function ensureThread(
         if (!restored.info.workspaceUid) {
             restored.info.workspaceUid = workspaceIdentity.workspaceUid;
         }
+        restored.info.runtime = mergeThreadRuntimeState(restored.info.runtime, runtimeMeta);
         threadCache.set(chatId, restored);
         logger.debug("Thread restored from disk", {
             module: "thread-store",
@@ -333,6 +580,7 @@ export async function ensureThread(
         filePath,
         turnCount: 0,
         createdAt: new Date().toISOString(),
+        runtime: mergeThreadRuntimeState(runtimeMeta, runtimeMeta),
     };
 
     // 写入 front matter
@@ -373,8 +621,7 @@ export async function createThread(
         normalizedWorkspacePath,
         title,
         {
-            kind: "agent",
-            provider: "agent-backend",
+            ...(await resolveWorkspaceFallbackRuntime(normalizedWorkspacePath)),
             desktopWritable: true,
         },
     );
@@ -554,6 +801,85 @@ export async function resetThread(chatId: string): Promise<void> {
  */
 export function getThreadInfo(chatId: string): ThreadInfo | undefined {
     return threadCache.get(chatId)?.info;
+}
+
+export async function resolveEffectiveThreadRuntime(params: {
+    workspacePath: string;
+    chatId?: string;
+    threadId?: string;
+}): Promise<{
+    runtime: ThreadRuntimeState;
+    source: "thread" | "workspace";
+    threadInfo?: ThreadInfo;
+}> {
+    const workspacePath = params.workspacePath.trim();
+    if (!workspacePath) {
+        throw new Error("resolveEffectiveThreadRuntime requires workspacePath");
+    }
+
+    const fallback = await resolveWorkspaceFallbackRuntime(workspacePath);
+    let threadState: ThreadState | StoredThreadState | null = null;
+
+    if (params.threadId?.trim()) {
+        threadState = pickCachedThreadByThreadId(params.threadId.trim())
+            || await findExistingThreadByThreadId(workspacePath, params.threadId.trim());
+    } else if (params.chatId?.trim()) {
+        threadState = threadCache.get(params.chatId.trim())
+            || await findExistingThreadByChatId(workspacePath, params.chatId.trim());
+    }
+
+    if (!threadState) {
+        return {
+            runtime: fallback,
+            source: "workspace",
+        };
+    }
+
+    return {
+        runtime: buildEffectiveThreadRuntimeState(threadState.info.runtime, fallback),
+        source: "thread",
+        threadInfo: threadState.info,
+    };
+}
+
+export async function patchThreadRuntime(params: {
+    workspacePath: string;
+    threadId?: string;
+    chatId?: string;
+    runtime: Partial<ThreadRuntimeState>;
+}): Promise<ThreadInfo> {
+    const workspacePath = params.workspacePath.trim();
+    if (!workspacePath) {
+        throw new Error("patchThreadRuntime requires workspacePath");
+    }
+
+    const fallback = await resolveWorkspaceFallbackRuntime(workspacePath);
+    const target = params.threadId?.trim()
+        ? await findExistingThreadByThreadId(workspacePath, params.threadId.trim())
+        : params.chatId?.trim()
+            ? await findExistingThreadByChatId(workspacePath, params.chatId.trim())
+            : null;
+
+    if (!target) {
+        throw new Error("patchThreadRuntime cannot find thread");
+    }
+
+    const nextRuntime = mergeThreadRuntimeState({
+        ...mergeThreadRuntimeState(target.info.runtime, fallback),
+        ...params.runtime,
+    }, fallback);
+    const rewritten = await rewriteThreadRuntime(target.info.filePath, nextRuntime);
+
+    for (const [chatId, state] of threadCache.entries()) {
+        if (state.info.threadId === rewritten.info.threadId || state.info.filePath === rewritten.info.filePath) {
+            threadCache.set(chatId, {
+                ...state,
+                info: rewritten.info,
+            });
+        }
+    }
+
+    return rewritten.info;
 }
 
 /**

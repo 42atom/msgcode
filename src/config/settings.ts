@@ -26,6 +26,7 @@ export type SettingsTheme = "system" | "light" | "dark";
 export type SettingsDensity = "compact" | "standard";
 export type SettingsCompletionNotification = "always" | "unfocused-only" | "off";
 export type SettingsLongTextSendKey = "enter" | "cmd-enter";
+export type SettingsLanguage = "zh" | "en";
 
 export interface AppearanceSettings {
     theme: SettingsTheme;
@@ -53,6 +54,7 @@ export interface WindowSettings {
 export interface Settings {
     version: number;
     logLevel?: "debug" | "info" | "warn" | "error";
+    language: SettingsLanguage;
     appearance: AppearanceSettings;
     notifications: NotificationSettings;
     input: InputSettings;
@@ -60,32 +62,49 @@ export interface Settings {
     updatedAtMs: number;
 }
 
-/**
- * 默认设置
- */
-const DEFAULT_SETTINGS: Settings = {
-    version: 1,
-    appearance: {
-        theme: "system",
-        density: "standard",
-        motionEnabled: true,
-    },
-    notifications: {
-        completionPolicy: "unfocused-only",
-        soundEnabled: true,
-    },
-    input: {
-        enterToSend: true,
-        longTextSendKey: "cmd-enter",
-    },
-    window: {
-        preventSleepWhileRunning: false,
-    },
-    updatedAtMs: 0,
-};
+function normalizeSettingsLanguage(raw?: string): SettingsLanguage {
+    const normalized = (raw || "").trim().toLowerCase();
+    if (normalized.startsWith("zh")) {
+        return "zh";
+    }
+    return "en";
+}
+
+function detectSystemLanguage(env: NodeJS.ProcessEnv = process.env): SettingsLanguage {
+    const envLocale = env.LC_ALL || env.LC_MESSAGES || env.LANG || "";
+    if (envLocale.trim()) {
+        return normalizeSettingsLanguage(envLocale);
+    }
+    return normalizeSettingsLanguage(Intl.DateTimeFormat().resolvedOptions().locale);
+}
+
+function buildDefaultSettings(env: NodeJS.ProcessEnv = process.env): Settings {
+    return {
+        version: 1,
+        language: detectSystemLanguage(env),
+        appearance: {
+            theme: "system",
+            density: "standard",
+            motionEnabled: true,
+        },
+        notifications: {
+            completionPolicy: "unfocused-only",
+            soundEnabled: true,
+        },
+        input: {
+            enterToSend: true,
+            longTextSendKey: "cmd-enter",
+        },
+        window: {
+            preventSleepWhileRunning: false,
+        },
+        updatedAtMs: 0,
+    };
+}
 
 export type SettingsPatch = Partial<{
     logLevel: Settings["logLevel"];
+    language: SettingsLanguage;
     appearance: Partial<AppearanceSettings>;
     notifications: Partial<NotificationSettings>;
     input: Partial<InputSettings>;
@@ -97,26 +116,28 @@ export function getSettingsPath(): string {
 }
 
 function normalizeSettings(parsed: Partial<Settings> | null | undefined): Settings {
+    const defaults = buildDefaultSettings();
     return {
-        version: DEFAULT_SETTINGS.version,
+        version: defaults.version,
         logLevel: parsed?.logLevel,
+        language: normalizeSettingsLanguage(parsed?.language) || defaults.language,
         appearance: {
-            ...DEFAULT_SETTINGS.appearance,
+            ...defaults.appearance,
             ...(parsed?.appearance ?? {}),
         },
         notifications: {
-            ...DEFAULT_SETTINGS.notifications,
+            ...defaults.notifications,
             ...(parsed?.notifications ?? {}),
         },
         input: {
-            ...DEFAULT_SETTINGS.input,
+            ...defaults.input,
             ...(parsed?.input ?? {}),
         },
         window: {
-            ...DEFAULT_SETTINGS.window,
+            ...defaults.window,
             ...(parsed?.window ?? {}),
         },
-        updatedAtMs: typeof parsed?.updatedAtMs === "number" ? parsed.updatedAtMs : DEFAULT_SETTINGS.updatedAtMs,
+        updatedAtMs: typeof parsed?.updatedAtMs === "number" ? parsed.updatedAtMs : defaults.updatedAtMs,
     };
 }
 
@@ -134,7 +155,7 @@ export async function readSettings(): Promise<Settings> {
         return await readSettingsStrict();
     } catch {
         // 文件不存在或解析失败，返回默认值
-        return DEFAULT_SETTINGS;
+        return buildDefaultSettings();
     }
 }
 
@@ -158,6 +179,7 @@ export async function patchSettings(patch: SettingsPatch): Promise<Settings> {
     const next = normalizeSettings({
         ...current,
         ...(typeof patch.logLevel === "undefined" ? {} : { logLevel: patch.logLevel }),
+        ...(typeof patch.language === "undefined" ? {} : { language: patch.language }),
         appearance: {
             ...current.appearance,
             ...(patch.appearance ?? {}),
