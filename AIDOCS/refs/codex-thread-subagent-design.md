@@ -2,7 +2,7 @@
 
 ## 1. 项目概述
 
-**Codex CLI** 是 OpenAI 推出的本地编程 Agent 工具，使用 Rust 编写。其核心架构采用**线程化（Thread-based）子代理模型**，区别于传统进程隔离或容器化的子代理方案。
+**Codex CLI** 是 OpenAI 的本地编程 Agent 工具，使用 Rust 编写。其核心架构采用**线程化（Thread-based）子代理模型**，区别于传统进程隔离或容器化的子代理方案。
 
 ```
 codex-rs/               # Rust 核心
@@ -92,10 +92,10 @@ pub(crate) struct AgentMetadata {
 
 ## 4. 并发控制：Guards 系统
 
-### 4.1 设计动机
+#### 4.1 设计动机
 
 多个 Agent 并发运行时，需要解决：
-- **资源限制**：最多同时运行 N 个 Agent
+- **资源限制 **：最多同时运行 N 个 Agent
 - **深度限制**：防止无限嵌套
 - **命名管理**：昵称唯一性，避免冲突
 
